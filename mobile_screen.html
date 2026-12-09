@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>ספירה - Counting</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body class="mobile">
+<header class="m-header">
+    <h1>Counting - ספירת חנויות</h1>
+    <div class="sub" id="todayLine"></div>
+</header>
+
+<main class="m-main">
+    <div class="hint-box">
+        בטבלה מלא לכל חנות את העמודות <b>קרטונים</b> ו<b>שקים</b> (מספר שלם, אפשר גם 0). עמודת ההערה אופציונלית.
+        אחרי שכל החנויות מולאו יופיע הכפתור <b>Confirm And Continue</b> בתחתית המסך.
+    </div>
+
+    <div id="message" class="message"></div>
+
+    <div class="progress"><div id="progressBar"></div></div>
+    <div id="progressText" class="hint"></div>
+
+    <div id="stores"></div>
+
+    <div class="confirm-wrap" id="confirmWrap" hidden>
+        <button id="confirmBtn" type="button">Confirm And Continue</button>
+    </div>
+</main>
+
+<script src="/common.js"></script>
+<script>
+    let stores = [];
+    const container = document.getElementById('stores');
+    const confirmWrap = document.getElementById('confirmWrap');
+    const confirmBtn = document.getElementById('confirmBtn');
+
+    /* one table: the first two columns are read only, the last three columns are the input cells */
+    function render() {
+        container.innerHTML = `<div class="table-wrap count-table-wrap"><table class="data count-table">
+            <thead><tr>
+                <th>${COLUMN_LABELS.store_number}</th><th>${COLUMN_LABELS.store_name}</th>
+                <th>${COLUMN_LABELS.cartoons_count}</th><th>${COLUMN_LABELS.bags_count}</th><th>${COLUMN_LABELS.note}</th>
+            </tr></thead><tbody>${stores.map(s => `
+            <tr class="store-card" data-store="${s.store_number}">
+                <td class="num">${s.store_number}</td>
+                <td class="name">${escapeHtml(s.store_name)}</td>
+                <td><input type="text" inputmode="numeric" pattern="[0-9]*" class="cartoons" placeholder="0" autocomplete="off"></td>
+                <td><input type="text" inputmode="numeric" pattern="[0-9]*" class="bags" placeholder="0" autocomplete="off"></td>
+                <td><input type="text" class="note" placeholder="לא חובה" autocomplete="off"></td>
+            </tr>`).join('')}</tbody></table></div>`;
+        container.querySelectorAll('input').forEach(i => i.addEventListener('input', refresh));
+        refresh();
+    }
+
+    function collect() {
+        return [...container.querySelectorAll('tr.store-card')].map(card => ({
+            store_number: Number(card.dataset.store),
+            cartoons_count: card.querySelector('.cartoons').value.trim(),
+            bags_count: card.querySelector('.bags').value.trim(),
+            note: card.querySelector('.note').value.trim(),
+            card,
+        }));
+    }
+
+    /* the confirm button appears only when every store has both counts filled */
+    function refresh() {
+        const rows = collect();
+        let complete = 0;
+        rows.forEach(r => {
+            const c = r.card.querySelector('.cartoons'), b = r.card.querySelector('.bags');
+            const cOk = isNonNegativeInt(r.cartoons_count), bOk = isNonNegativeInt(r.bags_count);
+            c.classList.toggle('invalid', r.cartoons_count !== '' && !cOk);
+            b.classList.toggle('invalid', r.bags_count !== '' && !bOk);
+            const done = cOk && bOk;
+            r.card.classList.toggle('done', done);
+            if (done) complete++;
+        });
+        const total = rows.length;
+        document.getElementById('progressBar').style.width = total ? (complete * 100 / total) + '%' : '0';
+        document.getElementById('progressText').textContent = total ? `מולאו ${complete} מתוך ${total} חנויות` : '';
+        confirmWrap.hidden = !(total > 0 && complete === total);
+    }
+
+    async function loadStores() {
+        const result = await api('/api/mobile/stores');
+        if (result.day_he) {
+            document.getElementById('todayLine').textContent = `יום ${result.day_he}, ${result.date}`;
+        }
+        if (!result.ok) {
+            showMessage('message', 'error', result.message);
+            return;
+        }
+        stores = result.stores;
+        render();
+    }
+
+    confirmBtn.addEventListener('click', async () => {
+        const rows = collect();
+        if (!confirm('לאשר את הספירה ולבצע חלוקה לנהגים?')) return;
+        const payload = rows.map(r => ({
+            store_number: r.store_number, cartoons_count: r.cartoons_count,
+            bags_count: r.bags_count, note: r.note,
+        }));
+        const result = await withBusy(confirmBtn, () => api('/api/mobile/confirm', 'POST', {rows: payload}));
+        showResult('message', result);
+        window.scrollTo({top: 0, behavior: 'smooth'});
+    });
+
+    loadStores();
+</script>
+</body>
+</html>
