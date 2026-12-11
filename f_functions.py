@@ -13,6 +13,7 @@ from c_dal_drivers import (
     get_cartoons_count,
     get_max_cartoons,
     get_available_drivers,
+    get_possible_cartoons_count_for_driver,
     patch_driver,
     update_driver_count,
     update_driver_available_not
@@ -58,6 +59,10 @@ from ec_dal_counting_table import (
 from ed_router_counting_storage import (
     insert_new_counting_row,
     CountingStorage
+)
+from ee_router_split_priorities import (
+    get_priority_by_day_number,
+    GetByDayNumber
 )
 BASE_DIR = os.getcwd()
 REPORTS_DIR_PATH = Path(BASE_DIR,'distribution_reports')
@@ -106,7 +111,7 @@ def extract_nan_stores(dataframe: pd.DataFrame)-> Tuple[pd.DataFrame | None, pd.
     if len(nan_values)==0:
         return None,None
     return nan_values,not_nan_values
-def approve_driver_count(d_id:int ,cartoons_count:int,bags_count:int ,point:float) -> bool | None :
+def approve_driver_count(d_id:int ,cartoons_count:int,bags_count:int ,note:str,point:float) -> bool | None :
     cartoons_count_driver = get_cartoons_count(d_id)
 
     max_cartoons_per_driver = get_max_cartoons(d_id)
@@ -120,17 +125,11 @@ def approve_driver_count(d_id:int ,cartoons_count:int,bags_count:int ,point:floa
 
         data_output_unuse = OutputDataTwo(output_number=point,
                                             cartoons_count=cartoons_count,
-                                            bags_count=bags_count)
+                                            bags_count=bags_count,
+                                            note=note)
 
 
         insert_new_output_two_row(data_output_unuse)
-
-        #update_driver_count(d_id=d_id,
-        #                d_cartoons_count=poss_cartoons)
-
-        #update_output_number(st_number=point,
-        #                     count=poss_cartoons,
-        #                     d_id=d_id)
 
         update_driver_available_not(d_id,'un_available')
         return True
@@ -151,6 +150,18 @@ def allocation_division_distribution_points(dataframe: pd.DataFrame) -> pd.DataF
         cartoons_count = int(unfilled_df.loc[i,'cartoons_count'])
         bags_count = int(unfilled_df.loc[i,'bags_count'])
         note = unfilled_df.loc[i,'note']
+
+        g = GetByDayNumber(day=get_current_day(),store_number=store_number)
+        p_number = get_priority_by_day_number(g)['data']
+
+        if p_number > 1:
+            data_for_output_two = OutputDataTwo(output_number=store_number,
+                                              cartoons_count=cartoons_count,
+                                              bags_count=bags_count,
+                                              note=note)
+
+            insert_new_output_two_row(data_for_output_two)
+            continue
 
         point = get_dist_point(today, store_number)
         if point is None or point['driver_id'] is None:
@@ -186,9 +197,36 @@ def allocation_division_distribution_points(dataframe: pd.DataFrame) -> pd.DataF
         unfilled_df.loc[i, "sum_count"] = cartoons_count+bags_count
         unfilled_df.loc[i, "note"] = str(patched_row["note"])
 
+    unfilled_df = second_allocation(unfilled_df)
 
 
     return pd.concat([filled_df, unfilled_df], ignore_index=True)
+
+def second_allocation(dataframe: pd.DataFrame) -> pd.DataFrame :
+    nan_df,not_nan_df = extract_nan_stores(dataframe)
+    for i in nan_df.index:
+        store_number = int(nan_df.loc[i,'point'])
+        dist_point = get_dist_point(day=get_current_day(),point=store_number)
+        driver_id = dist_point["driver_id"]
+        if not dist_point:
+            raise ValueError("no point sceond_allocation")
+        cartoons_count = int(nan_df.loc[i,'cartoons_count'])
+        bags_count = int(nan_df.loc[i,'bags_count'])
+
+        available_ids = [d['driver_id'] for d in (get_available_drivers() or [])]
+
+        if driver_id not in available_ids:  # un_available -> NaN, always
+            print(f'driver {driver_id} not in available drivers')
+            update_output_count_driver_null(store_number, cartoons_count, bags_count)
+            continue
+
+        possible_cartoons_count = int(get_possible_cartoons_count_for_driver(driver_id))
+        possible_stores = nan_df[nan_df['cartoons_count']+nan_df['bags_count'] <= possible_cartoons_count].sort_values(by='sum_count')
+
+
+
+
+
 
 def merged_output_tables():
     """output_data + output_data_two as one DataFrame.

@@ -11,6 +11,7 @@ When ngrok is configured and connects, both the local and the public links are p
 otherwise the app runs locally only.
 """
 import functools
+import json
 import os
 import random
 import re
@@ -1146,8 +1147,37 @@ def _insert_counting_storage(p):
     return ed_router.insert_new_counting_row(ed_router.CountingStorage(stores=stores))
 
 
+def _storage_rows(response):
+    """Flatten the counting storage answer (one entry per saved day) into one row per store."""
+    data = response.get('data') if isinstance(response, dict) else response
+    if isinstance(data, dict):
+        data = [data]
+    rows = []
+    for entry in data or []:
+        table = entry.get('counting_table') or {}
+        if isinstance(table, str):
+            try:
+                table = json.loads(table)
+            except ValueError:
+                table = {}
+        for s in table.get('stores', []):
+            rows.append({'date': f"{int(entry['day']):02d}.{int(entry['month']):02d}.{entry['year']}",
+                         'store_number': s.get('store_number'), 'cartoons_count': s.get('cartoons_count'),
+                         'bags_count': s.get('bags_count'), 'note': s.get('note') or ''})
+    return rows
+
+
+def _storage_date(p):
+    return ed_router.DateCounting(year=p['year'], month=p['month'], day=p['day'])
+
+
 REGISTRY = [
     {'id': 'a_router_store', 'label': 'חנויות', 'functions': [
+        {'id': 'get_stores', 'label': 'הצגת טבלת החנויות (get_stores)', 'hint': 'מציג את כל החנויות בטבלת החנויות.',
+         'params': [], 'run': lambda p: a_router.get_stores()},
+        {'id': 'get_exists_store', 'label': 'הצגת חנות לפי מספר (get_exists_store)',
+         'hint': 'מציג את הפרטים של חנות אחת לפי מספר חנות.',
+         'params': [P('store_number', 'מספר חנות')], 'run': lambda p: a_router.get_exists_store(p['store_number'])},
         {'id': 'insert_store', 'label': 'הכנסת חנות (insert_store)', 'hint': 'מוסיף חנות חדשה לטבלת החנויות.',
          'params': [P('store_number', 'מספר חנות'), P('store_name', 'שם חנות', 'str'), P('store_area', 'אזור', 'str')],
          'run': lambda p: a_router.insert_store(a_router.Store(
@@ -1163,6 +1193,12 @@ REGISTRY = [
          'run': lambda p: a_router.delete_existing_store(p['store_number'])},
     ]},
     {'id': 'b_router_delivery', 'label': 'קווי חלוקה', 'functions': [
+        {'id': 'get_all_distribution_line', 'label': 'הצגת טבלת קווי החלוקה (get_all_distribution_line)',
+         'hint': 'מציג את קווי החלוקה של כל ימות השבוע.',
+         'params': [], 'run': lambda p: b_router.get_all_distribution_line()},
+        {'id': 'get_delivery', 'label': 'הצגת קו חלוקה ליום (get_delivery)',
+         'hint': 'מציג את קו החלוקה של יום אחד.',
+         'params': [P('day', 'יום', 'day')], 'run': lambda p: b_router.get_delivery(p['day'])},
         {'id': 'patch_existing_distribution_line', 'label': 'עדכון קו חלוקה (patch_existing_distribution_line)',
          'hint': 'מחליף את מספרי החנויות ו/או האזורים של יום. שדה שלא מולא נשאר כמות שהוא. הפרד מספרים בפסיק.',
          'params': [P('day', 'יום', 'day'), P('stores_numbers', 'מספרי חנויות', 'int_list', False, 'לדוגמה: 1,3,5'),
@@ -1170,6 +1206,11 @@ REGISTRY = [
          'run': _patch_line},
     ]},
     {'id': 'c_router_drivers', 'label': 'נהגים', 'functions': [
+        {'id': 'get_drivers', 'label': 'הצגת טבלת הנהגים (get_drivers)', 'hint': 'מציג את כל הנהגים בטבלת הנהגים.',
+         'params': [], 'run': lambda p: c_router.get_drivers()},
+        {'id': 'get_existing_driver', 'label': 'הצגת נהג לפי מספר (get_existing_driver)',
+         'hint': 'מציג את הפרטים של נהג אחד לפי מספר נהג.',
+         'params': [P('driver_id', 'מספר נהג')], 'run': lambda p: c_router.get_existing_driver(p['driver_id'])},
         {'id': 'insert_new_driver', 'label': 'הכנסת נהג (insert_new_driver)', 'hint': 'מוסיף נהג חדש. הטלפון באורך 9-10 ספרות.',
          'params': [P('name', 'שם', 'str'),
                     P('phone', 'טלפון (9 ספרות)', 'str', False, 'מספר אקראי בן 9 ספרות. אפשר לשנות. אם תמחק אותו יוגרל מספר אקראי.')],
@@ -1188,6 +1229,12 @@ REGISTRY = [
          'run': lambda p: c_router.delete_existing_driver(p['driver_id'])},
     ]},
     {'id': 'd_router_points', 'label': 'שיוך נקודות לנהגים', 'functions': [
+        {'id': 'get_points', 'label': 'הצגת טבלת השיוכים (get_points)', 'hint': 'מציג את כל שיוכי החנויות לנהגים בכל הימים.',
+         'params': [], 'run': lambda p: d_router.get_points()},
+        {'id': 'get_point_distributions', 'label': 'הצגת שיוך של חנות ביום (get_point_distributions)',
+         'hint': 'מציג לאיזה נהג משויכת חנות מסוימת ביום מסוים.',
+         'params': [P('day', 'יום', 'day'), P('point', 'מספר חנות')],
+         'run': lambda p: d_router.get_point_distributions(p['day'], p['point'])},
         {'id': 'insert_point', 'label': 'הכנסת נקודה (insert_point)',
          'hint': 'משייך חנות לנהג ביום. אם לא בוחרים נהג החנות נשארת ללא נהג.',
          'params': [P('d_id', 'מספר נהג', 'int', False), P('day', 'יום', 'day'), P('point', 'מספר חנות')],
@@ -1200,6 +1247,10 @@ REGISTRY = [
          'run': lambda p: d_router.delete_point(p['day'], p['point'])},
     ]},
     {'id': 'e_router_output_table', 'label': 'הטבלה הראשית של היום', 'functions': [
+        {'id': 'get_output_data_by_number', 'label': 'הצגת שורה לפי חנות (get_output_data_by_number)',
+         'hint': 'מציג את השורה של חנות אחת בטבלה הראשית.',
+         'params': [P('store_number', 'מספר חנות')],
+         'run': lambda p: e_router.get_output_data_by_number(p['store_number'])},
         {'id': 'get_output_data', 'label': 'הצגת הטבלה (get_output_data)', 'hint': 'מציג את כל השורות בטבלה הראשית.',
          'params': [], 'run': lambda p: e_router.get_output_data()},
         {'id': 'insert_new_output_row', 'label': 'הכנסת שורה (insert_new_output_row)', 'hint': 'מוסיף שורה לטבלה הראשית.',
@@ -1223,6 +1274,13 @@ REGISTRY = [
          'params': [], 'run': lambda p: e_router.refresh_output_table_data()},
     ]},
     {'id': 'eb_router_output_table_two', 'label': 'טבלת חנויות ללא נהג', 'functions': [
+        {'id': 'get_output_data_two', 'label': 'הצגת הטבלה (get_output_data_two)',
+         'hint': 'מציג את כל השורות בטבלת החנויות ללא נהג.',
+         'params': [], 'run': lambda p: eb_router.get_output_data_two()},
+        {'id': 'get_output_data_two_by_number', 'label': 'הצגת שורה לפי חנות (get_output_data_two_by_number)',
+         'hint': 'מציג את השורה של חנות אחת בטבלת החנויות ללא נהג.',
+         'params': [P('store_number', 'מספר חנות')],
+         'run': lambda p: eb_router.get_output_data_two_by_number(p['store_number'])},
         {'id': 'patch_output_two_data', 'label': 'עדכון שורה (patch_output_two_data)',
          'hint': 'מעדכן שורה בטבלת החנויות ללא נהג. מלא לפחות שדה אחד.',
          'params': [P('store_number', 'מספר חנות'), P('cartoons_count', 'קרטונים', 'int', False),
@@ -1253,8 +1311,24 @@ REGISTRY = [
              bags_count=p['bags_count'] or 0, note=p['note'] or ''))},
         {'id': 'get_counting_data', 'label': 'הצגת הספירה (get_counting_data)', 'hint': 'מציג את טבלת הספירה של היום.',
          'params': [], 'run': lambda p: ec_router.get_counting_data()},
+        {'id': 'get_counting_data_by_number', 'label': 'הצגת ספירה לפי חנות (get_counting_data_by_number)',
+         'hint': 'מציג את הספירה של חנות אחת.',
+         'params': [P('counting_number', 'מספר חנות')],
+         'run': lambda p: ec_router.get_counting_data_by_number(p['counting_number'])},
     ]},
     {'id': 'ed_router_counting_storage', 'label': 'אחסון ספירות', 'functions': [
+        {'id': 'get_counting_storage_table', 'label': 'הצגת כל הספירות השמורות (get_counting_storage_table)',
+         'hint': 'מציג את כל הספירות שנשמרו באחסון, שורה לכל חנות בכל תאריך.',
+         'params': [], 'run': lambda p: _storage_rows(ed_router.get_counting_storage_table())},
+        {'id': 'get_counting_storage_by_date', 'label': 'הצגת ספירה שמורה לפי תאריך (get_counting_storage_by_date)',
+         'hint': 'מציג ספירות שמורות לפי תאריך. שנה (2026 ומעלה) וחודש חובה, יום אופציונלי (בלי יום יוצגו כל ימי החודש).',
+         'params': [P('year', 'שנה'), P('month', 'חודש'), P('day', 'יום בחודש', 'int', False)],
+         'run': lambda p: _storage_rows(ed_router.get_counting_storage_by_date(_storage_date(p)))},
+        {'id': 'get_counting_storage_by_number', 'label': 'הצגת ספירה שמורה לפי חנות (get_counting_storage_by_number)',
+         'hint': 'מציג את הספירות השמורות של חנות אחת. שנה (2026 ומעלה) וחודש חובה, יום אופציונלי.',
+         'params': [P('number', 'מספר חנות'), P('year', 'שנה'), P('month', 'חודש'),
+                    P('day', 'יום בחודש', 'int', False)],
+         'run': lambda p: _storage_rows(ed_router.get_counting_storage_by_number(p['number'], _storage_date(p)))},
         {'id': 'delete_counting_storage_by_date', 'label': 'מחיקת ספירה לפי תאריך (delete_counting_storage_by_date)',
          'hint': 'מוחק את הספירה השמורה בתאריך מסוים. השנה חייבת להיות 2026 ומעלה.',
          'params': [P('year', 'שנה'), P('month', 'חודש'), P('day', 'יום בחודש')],

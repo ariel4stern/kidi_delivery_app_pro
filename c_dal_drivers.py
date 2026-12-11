@@ -127,6 +127,19 @@ def get_available_drivers()->List[ Dict[str, Any] ] | None :
         if not rows:
             return None
         return [dict(r) for r in rows]
+def get_possible_cartoons_count_for_driver(d_id:int)->int:
+    query = '''
+    SELECT cartoons_count,max_cartoons_count FROM drivers WHERE driver_id = ?;'''
+    with get_connection() as conn:
+        row = conn.execute(query, (d_id,)).fetchone()
+        if not row:
+            return None
+        cartoons_count = row['cartoons_count']
+        max_cartoons_count = row['max_cartoons_count']
+
+    return max_cartoons_count-cartoons_count
+
+
 
 def insert_driver(d_name:str,d_phone:str) -> Dict[str, Any] | None :
     query = '''

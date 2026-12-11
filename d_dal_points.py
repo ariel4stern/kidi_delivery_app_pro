@@ -48,30 +48,30 @@ def create_table_point_distributions() -> None :
 
 def insert_point_distributions() -> int | None :
     point_distributions_dict = {
-        'driver_id': [2,3,2,2,2,2,3,2,2,1,1,1,1,1,1,1,1,1,1,
-                      1,1,1,1,1,1,2,2,2,
+        'driver_id': [2,3,2,2,2,2,3,2,2,1,1,1,1,1,1,1,1,1,1,1,
+                      1,1,1,1,1,1,2,2,2,2,
                       1,1,1,1,1,1,1,1,2,2,2,2,2,2,
-                      2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,2,2,2,
+                      2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,2,2,2,2,2,
                       1,1,1,1,1,1,1,1,2,2,2,2,2,2,3,3,3,3,3,3,
                       5,
                       5],
         'day': ['sunday', 'sunday', 'sunday', 'sunday', 'sunday', 'sunday','sunday', 'sunday', 'sunday',
-                'sunday', 'sunday', 'sunday', 'sunday', 'sunday', 'sunday', 'sunday', 'sunday', 'sunday','sunday',
-                'monday', 'monday', 'monday', 'monday', 'monday', 'monday', 'monday', 'monday', 'monday',
+                'sunday', 'sunday', 'sunday', 'sunday', 'sunday', 'sunday', 'sunday', 'sunday', 'sunday','sunday','sunday',
+                'monday', 'monday', 'monday', 'monday', 'monday', 'monday', 'monday', 'monday', 'monday', 'monday',
                 'tuesday', 'tuesday', 'tuesday', 'tuesday', 'tuesday', 'tuesday', 'tuesday', 'tuesday',
                 'tuesday', 'tuesday', 'tuesday', 'tuesday', 'tuesday', 'tuesday',
                 'wednesday', 'wednesday', 'wednesday','wednesday', 'wednesday', 'wednesday','wednesday', 'wednesday', 'wednesday',
                 'wednesday', 'wednesday', 'wednesday','wednesday', 'wednesday', 'wednesday','wednesday', 'wednesday', 'wednesday',
-                'wednesday', 'wednesday', 'wednesday',
+                'wednesday', 'wednesday', 'wednesday', 'wednesday','wednesday',
                 'thursday', 'thursday', 'thursday', 'thursday','thursday', 'thursday', 'thursday', 'thursday',
                 'thursday', 'thursday', 'thursday', 'thursday','thursday', 'thursday', 'thursday', 'thursday',
                 'thursday', 'thursday', 'thursday', 'thursday',
                 'friday',
                 'saturday'],
-        'point': [3,13,23,30,31,36,701,703,706,5,27,20,709,707,10,18,32,33,37,
-                 17,21,24,25,34,39,22,26,1,
+        'point': [3,13,23,30,31,36,701,703,706,5,27,20,709,707,10,18,32,33,37,44,
+                 17,21,24,25,34,39,22,26,1,710,
                  1,6,9,12,16,43,704,705,11,14,19,29,35,708,
-                 3,13,23,30,31,36,701,703,706,5,27,20,709,10,18,32,33,37,707,22,26,
+                 3,13,23,30,31,36,701,703,706,5,27,20,709,10,18,32,33,37,44,707,22,26,710,
                  1,6,9,12,16,43,704,705,11,14,19,29,35,708,17,21,24,25,34,39,
                  1,
                  1]
@@ -214,10 +214,7 @@ def clear_day_point(day:str) -> bool :
             return False
         return True
 
-def insert_day_points_arr(
-    day: str,
-    points_drivers: List[Dict[str, Any]]
-) -> bool:
+def insert_day_points_arr(day: str, points_drivers: List[Dict[str, Any]]) -> bool:
 
     for d in points_drivers:
         driver_id = d.get('driver_id')
