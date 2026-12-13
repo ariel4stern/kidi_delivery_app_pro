@@ -169,6 +169,15 @@ def get_all_points_by_day(day:str) -> List[Dict[str,Any]] | None :
         if not rows:
             return None
         return [dict(row) for row in rows]
+def get_all_point_by_driver_day(driver_id,day)-> list[str | bytes | Any] | None:
+    query = '''
+    SELECT point from point_distributions WHERE driver_id = ? and day = ?;
+    '''
+    with get_connection() as conn:
+        rows = conn.execute(query,(driver_id,day)).fetchall()
+        if not rows:
+            return None
+        return [dict(row)['point'] for row in rows]
 
 def get_dist_point(day:str ,point:int) -> Dict[str,Any] | None :
     query = '''
@@ -229,5 +238,4 @@ def insert_day_points_arr(day: str, points_drivers: List[Dict[str, Any]]) -> boo
             return False
 
     return True
-
 

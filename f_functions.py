@@ -62,7 +62,7 @@ from ed_router_counting_storage import (
 )
 from ee_router_split_priorities import (
     get_priority_by_day_number,
-    GetByDayNumber
+    PriGetByDayNumber
 )
 BASE_DIR = os.getcwd()
 REPORTS_DIR_PATH = Path(BASE_DIR,'distribution_reports')

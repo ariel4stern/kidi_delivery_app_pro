@@ -138,5 +138,5 @@ def refresh_output_counting_table()-> bool :
         cursor = conn.execute(query)
         if cursor.rowcount == 0:
             return False
-        create_counting_table()
+
         return True

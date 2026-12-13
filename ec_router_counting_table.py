@@ -4,11 +4,13 @@ from typing import Optional
 
 
 from ec_dal_counting_table import (
+    create_counting_table,
     get_row_counting_table,
     get_all_rows_counting_table,
     insert_row_counting_table,
     patch_counting_table,
-    refresh_output_counting_table
+    refresh_output_counting_table,
+
 )
 
 counting_router = APIRouter(
@@ -60,7 +62,7 @@ def insert_new_counting_row(counting_data:CountingData):
 
     return {
         'status':'הפעולה הצליחה',
-        'inserted_row': inserted
+        'data': inserted
     }
 
 @counting_router.patch("/patch/{counting_number}")
@@ -88,11 +90,11 @@ def patch_counting_data(counting_number:int,counting_data:PatchCountingData):
 def reset_counting_table_data():
     deleted_table = refresh_output_counting_table()
     if not deleted_table:
-        raise HTTPException(status_code=404, detail="טבלת הספירה כבר ריקה, אין מה למחוק.")
-
+        print("טבלת הספירה כבר ריקה, אין מה למחוק.")
+    create_counting_table()
     return {
         'status':'הפעולה הצליחה',
-        'details': "טבלת הספירה נמחקה בהצלחה."
+        'data': "טבלת הספירה נמחקה בהצלחה."
     }
 
 #[{'store_number': 1.0, 'cartoons_count': 8, 'bags_count': 9, 'note': ''},

@@ -17,9 +17,9 @@ split_router= APIRouter(
     prefix="/splitter",
     tags=["splitter"]
 )
-class GetByDay(BaseModel):
+class PriGetByDay(BaseModel):
     day : str = Field(...,min_length=3,max_length=12)
-class GetByDayNumber(BaseModel):
+class PriGetByDayNumber(BaseModel):
     day : str = Field(...,min_length=3,max_length=12)
     store_number: int = Field(...,gt=0)
 
@@ -39,7 +39,7 @@ def get_priorities_table():
     }
 
 @split_router.get("/")
-def get_priorities_by_day(day_o: GetByDay):
+def get_priorities_by_day(day_o: PriGetByDay):
     r = get_row_split_priorities(day=day_o.day)
     if r is None:
         raise HTTPException(status_code=404, detail=f"day: {day_o.day} from split_priorities not found")
@@ -49,12 +49,15 @@ def get_priorities_by_day(day_o: GetByDay):
     }
 
 @split_router.get("/")
-def get_priority_by_day_number(day_number: GetByDayNumber):
+def get_priority_by_day_number(day_number: PriGetByDayNumber):
     existing_priorities = get_row_split_priorities(day=day_number.day)
     if existing_priorities is None:
         raise HTTPException(status_code=404, detail="day mentioned split_priorities not found")
     existing_priorities_store_numbers = existing_priorities['points_priorities']['store_numbers']
     existing_priorities_numbers = existing_priorities['points_priorities']['priority_numbers']
+    print(existing_priorities_numbers)
+    print(existing_priorities_store_numbers)
+    print(day_number.store_number)
     pri_value = existing_priorities_numbers[existing_priorities_store_numbers.index(day_number.store_number)]
     return {
         "status": "success",
@@ -99,10 +102,5 @@ def refresh_priorities_table():
         'status': 'success',
         'data': d
     }
-u = UpdatePointPriorities(
-    day='sunday',
-    store_number=3,
-    priority_number= 5
 
-)
 

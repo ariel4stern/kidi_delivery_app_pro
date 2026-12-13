@@ -50,7 +50,7 @@ def get_point_distributions(day:str,point:int):
         raise HTTPException(status_code=404,detail=f'לחנות {point} אין נהג משויך ביום {_he_day(day)}.')
     return {
         'status':'הפעולה הצליחה',
-        'distribution_point':selected_point
+        'data':selected_point
     }
 
 @point_router.post('/day_point/in')

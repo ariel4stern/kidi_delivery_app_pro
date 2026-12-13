@@ -121,13 +121,14 @@ def patch_output_two_data(store_number:int,output_data:PatchOutputDataTwo):
 def refresh_output_table_data_two():
     deleted_table = delete_output_table_two()
     if not deleted_table:
-        raise HTTPException(status_code=404, detail="טבלת החנויות בלי נהג ריקה, אין מה לאפס.")
+        create_output_table_two()
+        print("טבלת החנויות בלי נהג ריקה, אין מה לאפס.")
 
     create_output_table_two()
 
     return {
         'status':'הפעולה הצליחה',
-        'details': "Table output_data_two deleted successfully."
+        'data': "Table output_data_two deleted successfully."
     }
 
 

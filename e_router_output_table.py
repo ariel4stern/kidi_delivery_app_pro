@@ -110,16 +110,14 @@ def delete_output_data_by_number(store_number:int):
 
 @output_router.delete("/delete/table")
 def refresh_output_table_data():
-    deleted_table = delete_output_table()
-    if not deleted_table:
+    deleted = delete_output_table()
+    if not deleted:
         raise HTTPException(status_code=404, detail="הטבלה הראשית של היום ריקה, אין מה לאפס.")
-
     if not initialize_output_table():
-        raise HTTPException(status_code=404, detail="בניית הטבלה הראשית של היום מחדש נכשלה.")
-
+        raise HTTPException(status_code=404, detail="הטבלה הראשית של היום כשלה בתהליך אתחול.")
     return {
         'status':'הפעולה הצליחה',
-        'details': "Table output_data deleted successfully."
+        'data': "Table output_data deleted successfully."
     }
 
 

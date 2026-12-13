@@ -189,5 +189,4 @@ def delete_output_table_two()-> bool :
         cursor = conn.execute(query)
         if cursor.rowcount == 0:
             return False
-        create_output_table_two()
         return True

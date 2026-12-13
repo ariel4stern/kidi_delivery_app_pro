@@ -43,7 +43,7 @@ def get_existing_driver(driver_id: int):
         raise HTTPException(status_code=404,detail=f"נהג מספר {driver_id} לא נמצא.")
     return {
         'status': 'הפעולה הצליחה',
-        'driver': driver
+        'data': driver
     }
 
 @drivers_router.post("/in")
@@ -76,7 +76,7 @@ def patch_existing_driver(driver_id: int, driver: PatchDriver):
 
     return {
         'status': 'הפעולה הצליחה',
-        'driver': updated_driver
+        'data': updated_driver
     }
 
 @drivers_router.delete("/del/{driver_id}")

@@ -1,6 +1,6 @@
 import sqlite3
 from contextlib import contextmanager
-from typing import List, Dict, Iterator, Any
+from typing import List, Dict, Iterator, Any, Tuple
 
 DB_NAME = "deliveries_distribution.db"
 
@@ -208,16 +208,15 @@ def patch_driver(d_id:int,d_name,d_phone,d_cartoons_count
         return 2
 
     return get_driver(d_id)
-def update_driver_available_not(driver_id:int,able_str:str) -> int :
+def update_driver_available_not(driver_id:int,able_str:str) -> Tuple[int,str] | int :
     query = '''
     UPDATE drivers SET driver_status = ? WHERE driver_id = ?;'''
     with get_connection() as conn:
         cursor = conn.execute(query, (able_str,driver_id,))
         if cursor.rowcount == 0:
             return 0
-        row_count = cursor.rowcount
 
-    return int(row_count)
+    return (driver_id,able_str)
 def update_driver_count(d_id:int,d_cartoons_count:int) -> int :
     query = '''
     UPDATE drivers SET cartoons_count = (cartoons_count + ?)
