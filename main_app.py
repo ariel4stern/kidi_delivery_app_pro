@@ -20,7 +20,7 @@ import sqlite3
 import sys
 import traceback
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -46,6 +46,7 @@ import d_router_points as d_router
 import e_router_output_table as e_router
 import eb_router_output_table_two as eb_router
 import ec_router_counting_table as ec_router
+import ec_dal_counting_table as counting_dal
 import ed_router_counting_storage as ed_router
 
 from a_dal_stores import initialize_stores, get_store_name
@@ -107,7 +108,6 @@ DAY_DRIVERS_FILE = BASE_DIR / 'day_drivers.json'     # the drivers available tod
 
 # in-memory state of the admin dashboard
 STATE = {
-    'reallocation_enabled': False,   # opens only after "update store quantity" succeeded
     'auto_unavailable': [],          # drivers the allocation itself marked as un_available (full)
 }
 
@@ -375,14 +375,8 @@ def all_drivers_rows():
 # ----------------------------------------------------------------------------------------------
 def refresh_base_tables():
     """'רענון טבלאות בסיס': refresh_output_table_data() and right after it refresh_output_table_data_two()."""
-    try:
-        e_router.refresh_output_table_data()
-    except HTTPException:
-        initialize_output_table()           # the table was already empty: just build it again
-    try:
-        eb_router.refresh_output_table_data_two()
-    except HTTPException:
-        pass                                # already empty
+    e_router.refresh_output_table_data()
+    eb_router.refresh_output_table_data_two()
 
 
 def restore_auto_unavailable():
@@ -418,18 +412,25 @@ def forget_day_drivers(driver_ids=None):
     save_day_drivers([i for i in saved if i not in {int(x) for x in driver_ids}])
 
 
-def reset_day_drivers():
+def reset_day_drivers(allow_empty=False):
     """First allocation of the day: the available drivers are saved. Every allocation (so also the ones after it):
     the saved drivers are reset with patch_existing_driver() to cartoons_count=0 and status 'available',
-    and the allocation may run only when all of them are really available with 0 cartoons."""
+    and the allocation may run only when all of them are really available with 0 cartoons.
+    Empty counting data may prepare without any available drivers or an empty saved selection."""
     saved = load_day_drivers()
     if saved is None:
         saved = sorted(d['driver_id'] for d in (get_available_drivers() or []))
         if not saved:
+            if allow_empty:
+                STATE['auto_unavailable'] = []
+                return []
             raise Fail('אין נהגים זמינים להיום, לכן אי אפשר לבצע חלוקה.')
         save_day_drivers(saved)
     existing = {d['driver_id'] for d in (get_all_drivers() or [])}
     relevant = [i for i in saved if i in existing]
+    if not relevant and allow_empty:
+        STATE['auto_unavailable'] = []
+        return []
     for driver in get_all_drivers() or []:
         if driver['driver_id'] not in relevant:
             c_router.patch_existing_driver(driver['driver_id'], c_router.PatchDriver(cartoons_count=0))
@@ -473,22 +474,39 @@ def apply_notes(rows):
 
 def run_allocation(rows):
     """Every call does, in this order:
-    1. patch_existing_driver(cartoons_count=0, status='available') for every driver that was available today
-    2. refresh_output_table_data() and refresh_output_table_data_two() (both output tables start clean)
+    1. refresh_output_table_data() and refresh_output_table_data_two() (both output tables start clean)
+    2. patch_existing_driver(cartoons_count=0, status='available') for every driver that was available today
     3. the allocation itself (+ the stores without a driver into output_data_two)
     4. delete_counting_storage_by_date() for today and right after it insert_row_from_dal_counting_table()
        (the storage of today is the same as today's counting table)."""
-    reset_day_drivers()
+    allocation_day = date.today().isoformat()
     refresh_base_tables()
+    reset_day_drivers(allow_empty=not rows)
 
     before = {d['driver_id'] for d in (get_available_drivers() or [])}
-    allocation_division_distribution_points()
+    if rows:
+        allocation_division_distribution_points(rows)
     after = {d['driver_id'] for d in (get_available_drivers() or [])}
     STATE['auto_unavailable'] = sorted(before - after)
 
-    insert_to_output_two_all_null()
-    apply_notes(rows)
-    save_today_counting_to_storage()
+    if rows:
+        insert_to_output_two_all_null()
+        apply_notes(rows)
+        save_today_counting_to_storage()
+    counting_dal.save_allocation_snapshot(rows, allocation_day)
+
+
+def serialized_allocation(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        conn = sqlite3.connect(str(counting_dal.DB_NAME) + '.allocation-lock', timeout=30)
+        try:
+            with conn:
+                conn.execute('BEGIN EXCLUSIVE')
+                return fn(*args, **kwargs)
+        finally:
+            conn.close()
+    return wrapper
 
 
 def save_today_counting_to_storage(year=None, month=None, day=None):
@@ -535,7 +553,6 @@ async def lifespan(_app):
 
 app = FastAPI(title='Delivery distribution', lifespan=lifespan)
 security = HTTPBasic(auto_error=False)
-BUILD = 'build-' + datetime.now().strftime('%Y%m%d-%H%M')
 
 
 @app.middleware('http')
@@ -608,6 +625,7 @@ def mobile_stores():
 
 @mobile.post('/confirm')
 @safe
+@serialized_allocation
 def mobile_confirm(body: dict | None = Body(default=None)):
     """'Confirm And Continue': allocation -> insert_new_counting_row for every store -> storage."""
     body = body or {}
@@ -645,13 +663,13 @@ def mobile_confirm(body: dict | None = Body(default=None)):
             raise Fail(f"שמירת הספירה של חנות {r['store_number']} נכשלה.")
 
     # 3. the allocation runs again and the drivers are re-allocated for the stores
-    run_allocation(rows)
+    counted, _ = counting_dal.counting_state()
+    run_allocation(counted)
 
     # 4. (inside run_allocation) the storage of today was deleted and saved again from the counting table
-    STATE['reallocation_enabled'] = False
     assigned, unassigned = allocation_summary()
     return ok(f'הספירה נשמרה והחלוקה בוצעה בהצלחה. {assigned} חנויות שויכו לנהגים, {unassigned} חנויות נשארו ללא נהג.',
-              assigned=assigned, unassigned=unassigned, reallocation_enabled=False, rows=merged_rows())
+              assigned=assigned, unassigned=unassigned, reallocation_enabled=counting_dal.counting_state()[1], rows=merged_rows())
 
 
 # ----------------------------------------------------------------------------------------------
@@ -660,7 +678,7 @@ def mobile_confirm(body: dict | None = Body(default=None)):
 @admin.get('/state')
 @safe
 def admin_state():
-    return ok('המצב נטען.', reallocation_enabled=STATE['reallocation_enabled'], build=BUILD, **today_info())
+    return ok('המצב נטען.', reallocation_enabled=counting_dal.counting_state()[1], **today_info())
 
 
 @admin.get('/drivers')
@@ -830,33 +848,30 @@ def admin_update_store_count(body: dict | None = Body(default=None)):
     ec_router.patch_counting_data(store, ec_router.PatchCountingData(
         cartoons_count=cartoons, bags_count=bags, note=note))
     refresh_base_tables()
-    STATE['reallocation_enabled'] = True
     # then: delete_counting_storage_by_date() for the current date and right after it insert_row_from_dal_counting_table()
     save_today_counting_to_storage()
     return ok(f"הספירה של חנות {store} עודכנה, טבלאות הבסיס רועננו, והספירה של היום נמחקה מהאחסון ונשמרה בו מחדש. "
               "כעת אפשר ללחוץ על 'חלוקת סחורה לנהגים מחדש'.",
-              reallocation_enabled=True)
+              reallocation_enabled=counting_dal.counting_state()[1])
 
 
 @admin.post('/reallocate')
 @safe
+@serialized_allocation
 def admin_reallocate():
-    if not STATE['reallocation_enabled']:
-        raise Fail("חלוקה מחדש אפשרית רק אחרי שעודכנה כמות של חנות בכפתור 'עדכון כמות חנות'.")
-    counted = get_all_rows_counting_table() or []
-    if not counted:
-        raise Fail('אין נתוני ספירה להיום, לכן אין מה לחלק.')
+    counted, enabled = counting_dal.counting_state()
+    if not enabled:
+        raise Fail('נתוני הספירה לא השתנו מאז החלוקה האחרונה.')
     today_stores = {num(r['store_number']) for r in (get_all_rows_output() or [])}
     rows = [{'store_number': num(r['store_number']), 'cartoons_count': int(r['cartoons_count'] or 0),
              'bags_count': int(r['bags_count'] or 0), 'note': r.get('note') or ''}
             for r in counted if num(r['store_number']) in today_stores]
-    if not rows:
+    if counted and not rows:
         raise Fail("אף אחת מהחנויות שנספרו לא נמצאת בטבלה הראשית של היום. לחץ על 'רענון טבלאות בסיס'.")
-    run_allocation(rows)
-    STATE['reallocation_enabled'] = False
+    run_allocation(counted)
     assigned, unassigned = allocation_summary()
     return ok(f'החלוקה בוצעה מחדש. {assigned} חנויות שויכו לנהגים, {unassigned} חנויות נשארו ללא נהג.',
-              reallocation_enabled=False, rows=merged_rows())
+              reallocation_enabled=counting_dal.counting_state()[1], rows=merged_rows())
 
 
 def counting_totals() -> int:
@@ -1016,7 +1031,7 @@ def undo_action(a):
         c_router.delete_existing_driver(int(a['driver_id']))
         return f"נהג {a['driver_id']} נמחק"
     if kind == 'line_patch':
-        patch_distribution_line(a['day'], a['stores'] or [], a['areas'] or [])
+        patch_distribution_line(a['day'], a['stores'] or [], a['areas'] or [], a.get('priorities') or [])
         return f"קו החלוקה של יום {HE_DAYS.get(a['day'], a['day'])} הוחזר למצבו הקודם"
     if kind == 'line_clear':
         clear_day_point(a['day'])           # no duplicates if the new points were already added
@@ -1057,14 +1072,14 @@ def line_step1(body: dict | None = Body(default=None)):
     stores = to_list(body.get('stores_numbers'), 'מספרי חנויות', 'int')
     if len(set(stores)) != len(stores):
         raise Fail('יש מספרי חנויות שחוזרים יותר מפעם אחת.')
-    previous = b_router.get_delivery(day)['distribution line']
+    previous = b_router.get_delivery(day)['data']
     kwargs = {'day': day, 'stores_numbers': stores}
     if previous['distribution_areas']:
         kwargs['distribution_areas'] = previous['distribution_areas']      # keep the areas as they are
     b_router.patch_existing_distribution_line(b_router.PatchDistributionLine(**kwargs))
     return ok(f'קו החלוקה של יום {HE_DAYS[day]} עודכן ל-{len(stores)} חנויות.',
               undo={'type': 'line_patch', 'day': day, 'stores': previous['stores_numbers'],
-                    'areas': previous['distribution_areas']})
+                    'areas': previous['distribution_areas'], 'priorities': previous['priorities_numbers']})
 
 
 @admin.post('/line/points')
@@ -1100,7 +1115,7 @@ def line_clear(body: dict | None = Body(default=None)):
 @safe
 def line_step3_data(body: dict | None = Body(default=None)):
     day = to_day((body or {}).get('day'))
-    stores = b_router.get_delivery(day)['distribution line']['stores_numbers']
+    stores = b_router.get_delivery(day)['data']['stores_numbers']
     rows = [{'store_number': s, 'store_name': store_label(s)} for s in dict.fromkeys(stores)]
     return ok('החנויות של הקו נטענו.' if rows else f'בקו החלוקה של יום {HE_DAYS[day]} אין חנויות.',
               rows=rows, drivers=drivers_list())
@@ -1135,17 +1150,9 @@ def P(name, label, kind='int', required=True, hint=''):
 
 
 def _patch_line(p):
-    current = b_router.get_delivery(p['day'])['distribution line']
-    stores = p['stores_numbers'] if p['stores_numbers'] is not None else current['stores_numbers']
-    areas = p['distribution_areas'] if p['distribution_areas'] is not None else current['distribution_areas']
-    if p['stores_numbers'] is None and p['distribution_areas'] is None:
-        raise Fail('לא הוזן שום שינוי. מלא מספרי חנויות, אזורים או את שניהם.')
-    kwargs = {'day': p['day']}
-    if stores:
-        kwargs['stores_numbers'] = stores
-    if areas:
-        kwargs['distribution_areas'] = areas
-    return b_router.patch_existing_distribution_line(b_router.PatchDistributionLine(**kwargs))
+    return b_router.patch_existing_distribution_line(b_router.PatchDistributionLine(
+        day=p['day'], stores_numbers=p['stores_numbers'], distribution_areas=p['distribution_areas'],
+        distribution_priorities=p['distribution_priorities']))
 
 
 def _insert_counting_storage(p):
@@ -1185,6 +1192,20 @@ def _storage_date(p):
     return ed_router.DateCounting(year=p['year'], month=p['month'], day=p['day'])
 
 
+def _reset_drivers(p):
+    result = admin_reset_drivers()
+    if not result['ok']:
+        raise Fail(result['message'])
+    return result
+
+
+def _reset_points_day(p):
+    result = line_clear({'day': p['day']})
+    if not result['ok']:
+        raise Fail(result['message'])
+    return result
+
+
 REGISTRY = [
     {'id': 'a_router_store', 'label': 'חנויות', 'functions': [
         {'id': 'get_stores', 'label': 'הצגת טבלת החנויות (get_stores)', 'hint': 'מציג את כל החנויות בטבלת החנויות.',
@@ -1205,6 +1226,9 @@ REGISTRY = [
         {'id': 'delete_existing_store', 'label': 'מחיקת חנות (delete_existing_store)', 'hint': 'מוחק חנות מהטבלה.',
          'params': [P('store_number', 'מספר חנות')],
          'run': lambda p: a_router.delete_existing_store(p['store_number'])},
+        {'id': 'refresh_stores', 'label': 'איפוס חנויות לברירת מחדל',
+         'hint': 'מוחק את כל החנויות ומשחזר את רשימת ברירת המחדל, כולל מחיקת חנויות מותאמות.',
+         'params': [], 'run': lambda p: a_router.refresh_stores()},
     ]},
     {'id': 'b_router_delivery', 'label': 'קווי חלוקה', 'functions': [
         {'id': 'get_all_distribution_line', 'label': 'הצגת טבלת קווי החלוקה (get_all_distribution_line)',
@@ -1214,10 +1238,19 @@ REGISTRY = [
          'hint': 'מציג את קו החלוקה של יום אחד.',
          'params': [P('day', 'יום', 'day')], 'run': lambda p: b_router.get_delivery(p['day'])},
         {'id': 'patch_existing_distribution_line', 'label': 'עדכון קו חלוקה (patch_existing_distribution_line)',
-         'hint': 'מחליף את מספרי החנויות ו/או האזורים של יום. שדה שלא מולא נשאר כמות שהוא. הפרד מספרים בפסיק.',
+         'hint': 'מעדכן חנויות, עדיפויות או אזורים. שדה ריק נשאר ללא שינוי. העדיפויות חייבות להתאים לסדר החנויות.',
          'params': [P('day', 'יום', 'day'), P('stores_numbers', 'מספרי חנויות', 'int_list', False, 'לדוגמה: 1,3,5'),
+                    P('distribution_priorities', 'עדיפויות לפי סדר החנויות', 'int_list', False, 'לדוגמה: 1,2,1'),
                     P('distribution_areas', 'אזורי חלוקה', 'str_list', False, 'לדוגמה: ירושלים,ביתר')],
          'run': _patch_line},
+        {'id': 'update_priorities_store', 'label': 'עדכון עדיפות לחנות',
+         'hint': 'בחר יום וחנות והזן את העדיפות החדשה.',
+         'params': [P('day', 'יום', 'day'), P('store_number', 'חנות', 'delivery_store'),
+                    P('priority_number', 'עדיפות חדשה', 'int')],
+         'run': lambda p: b_router.update_priorities_store(b_router.UpdatePointPriorities(**p))},
+        {'id': 'reset_distribution_line', 'label': 'איפוס כל קווי החלוקה',
+         'hint': 'מחליף את כל הקווים, החנויות, האזורים והעדיפויות בברירות המחדל.',
+         'params': [], 'run': lambda p: b_router.reset_distribution_line()},
     ]},
     {'id': 'c_router_drivers', 'label': 'נהגים', 'functions': [
         {'id': 'get_drivers', 'label': 'הצגת טבלת הנהגים (get_drivers)', 'hint': 'מציג את כל הנהגים בטבלת הנהגים.',
@@ -1241,6 +1274,9 @@ REGISTRY = [
         {'id': 'delete_existing_driver', 'label': 'מחיקת נהג (delete_existing_driver)', 'hint': 'מוחק נהג מהטבלה.',
          'params': [P('driver_id', 'מספר נהג')],
          'run': lambda p: c_router.delete_existing_driver(p['driver_id'])},
+        {'id': 'reset_drivers', 'label': 'איפוס נהגים יומי',
+         'hint': 'מאפס את כמויות כל הנהגים ומסמן אותם כזמינים.',
+         'params': [], 'run': _reset_drivers},
     ]},
     {'id': 'd_router_points', 'label': 'שיוך נקודות לנהגים', 'functions': [
         {'id': 'get_points', 'label': 'הצגת טבלת השיוכים (get_points)', 'hint': 'מציג את כל שיוכי החנויות לנהגים בכל הימים.',
@@ -1259,6 +1295,9 @@ REGISTRY = [
         {'id': 'delete_point', 'label': 'מחיקת נקודה (delete_point)', 'hint': 'מוחק שיוך של חנות ביום.',
          'params': [P('day', 'יום', 'day'), P('point', 'מספר חנות')],
          'run': lambda p: d_router.delete_point(p['day'], p['point'])},
+        {'id': 'reset_points_day', 'label': 'איפוס שיוכים ליום',
+         'hint': 'מוחק את כל שיוכי הנהגים ביום שנבחר בלבד.',
+         'params': [P('day', 'יום', 'day')], 'run': _reset_points_day},
     ]},
     {'id': 'e_router_output_table', 'label': 'הטבלה הראשית של היום', 'functions': [
         {'id': 'get_output_data_by_number', 'label': 'הצגת שורה לפי חנות (get_output_data_by_number)',
@@ -1348,6 +1387,10 @@ REGISTRY = [
          'params': [P('year', 'שנה'), P('month', 'חודש'), P('day', 'יום בחודש')],
          'run': lambda p: ed_router.delete_counting_storage_by_date(ed_router.DeleteDateCounting(
              year=p['year'], month=p['month'], day=p['day']))},
+        {'id': 'reset_counting_storage_date', 'label': 'איפוס ספירות שמורות לתאריך',
+         'hint': 'מוחק לצמיתות את כל הספירות השמורות בתאריך שנבחר בלבד.',
+         'params': [P('year', 'שנה'), P('month', 'חודש'), P('day', 'יום בחודש')],
+         'run': lambda p: ed_router.delete_counting_storage_by_date(ed_router.DeleteDateCounting(**p))},
         {'id': 'insert_new_counting_row', 'label': 'הכנסת ספירה לאחסון (insert_new_counting_row)',
          'hint': 'שומר ספירה באחסון לתאריך של היום. מלא בטבלה שורה לכל חנות (אפשר להוסיף שורות).',
          'params': [P('stores', 'חנויות', 'stores_table', True)],
@@ -1361,7 +1404,7 @@ REGISTRY = [
 
 def parse_param(spec, raw):
     kind, label, required = spec['type'], spec['label'], spec['required']
-    if kind == 'int':
+    if kind in ('int', 'delivery_store'):
         return to_int(raw, label, required)
     if kind == 'float':
         return to_float(raw, label, required)
@@ -1397,6 +1440,8 @@ def generic_call(body: dict | None = Body(default=None)):
     function = next((f for f in group['functions'] if f['id'] == body.get('function')), None) if group else None
     if function is None:
         raise Fail('הפעולה שנבחרה לא קיימת.')
+    if function['id'].startswith(('reset', 'refresh')) and body.get('confirmed') is not True:
+        raise Fail('נדרש אישור מפורש לפעולת האיפוס או הרענון.')
     raw = body.get('params') or {}
     params = {spec['name']: parse_param(spec, raw.get(spec['name'])) for spec in function['params']}
     if group['id'] == 'c_router_drivers':

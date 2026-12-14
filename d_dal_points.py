@@ -155,7 +155,7 @@ def insert_new_day_point(d_id: int | None ,day: str ,point: int) -> Dict[str ,An
 
 def get_all_dist_point() -> List[Dict[str,Any]] | None :
     query = '''
-    SELECT * FROM point_distributions'''
+    SELECT * FROM point_distributions ORDER BY day, point, rowid'''
     with get_connection() as conn:
         rows = conn.execute(query).fetchall()
         if not rows:
@@ -163,7 +163,7 @@ def get_all_dist_point() -> List[Dict[str,Any]] | None :
         return [dict(row) for row in rows]
 def get_all_points_by_day(day:str) -> List[Dict[str,Any]] | None :
     query='''
-    SELECT point from point_distributions WHERE day = ?;'''
+    SELECT point from point_distributions WHERE day = ? ORDER BY point, rowid;'''
     with get_connection() as conn:
         rows = conn.execute(query,(day,)).fetchall()
         if not rows:
@@ -171,7 +171,7 @@ def get_all_points_by_day(day:str) -> List[Dict[str,Any]] | None :
         return [dict(row) for row in rows]
 def get_all_point_by_driver_day(driver_id,day)-> list[str | bytes | Any] | None:
     query = '''
-    SELECT point from point_distributions WHERE driver_id = ? and day = ?;
+    SELECT point from point_distributions WHERE driver_id = ? and day = ? ORDER BY point, rowid;
     '''
     with get_connection() as conn:
         rows = conn.execute(query,(driver_id,day)).fetchall()
@@ -183,7 +183,8 @@ def get_dist_point(day:str ,point:int) -> Dict[str,Any] | None :
     query = '''
     SELECT driver_id, driver_name, day, point
     FROM point_distributions
-    WHERE (day = ? AND point = ?);
+    WHERE (day = ? AND point = ?)
+    ORDER BY rowid;
     '''
 
     with get_connection() as conn:

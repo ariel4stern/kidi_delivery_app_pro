@@ -30,10 +30,10 @@ class OutputDataTwo(BaseModel):
     note : Optional[str] = Field(None)
 
 class PatchOutputDataTwo(BaseModel):
-    cartoons_count : Optional[int] = Field(...,ge=0)
-    bags_count : Optional[int] = Field(...,ge=0)
+    cartoons_count : Optional[int] = Field(default=None,ge=0)
+    bags_count : Optional[int] = Field(default=None,ge=0)
     driver_id : Optional[int] = Field(None,gt=0)
-    note : Optional[str] = Field(default='')
+    note : Optional[str] = Field(default=None)
 
 class UpdateOutputDataId(BaseModel):
     output_driver_id : int = Field(...,gt=0)

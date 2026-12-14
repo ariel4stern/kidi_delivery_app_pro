@@ -36,7 +36,7 @@ def create_table_counting_storage():
     with get_connection() as conn:
         conn.execute(query)
 def get_table_counting_storage() -> List[Dict[str, Any]] | None:
-    query = f'''SELECT * FROM counting_storage;'''
+    query = f'''SELECT * FROM counting_storage ORDER BY year, month, day, rowid;'''
     try:
         with get_connection() as conn:
             rows = conn.execute(query).fetchall()
@@ -69,6 +69,7 @@ def get_row_counting_storage_date(month,day,year) -> List[Dict[str, Any]] | None
     if day is not None:
         query += ''' AND day = ?'''
         params.append(day)
+    query += ''' ORDER BY year, month, day, rowid'''
 
     with get_connection() as conn:
         rows = conn.execute(query,params).fetchall()
@@ -97,6 +98,7 @@ def get_counting_storage_by_number_dal(number,month,day,year):
     if day is not None:
         query += ''' AND day = ?'''
         params.append(day)
+    query += ''' ORDER BY year, month, day, rowid'''
 
     with get_connection() as conn:
         rows = conn.execute(query, params).fetchall()

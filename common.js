@@ -25,6 +25,8 @@ const COLUMN_LABELS = {
     month: 'חודש',
     id: 'מזהה',
     stores_numbers: 'מספרי חנויות',
+    priorities_numbers: 'מספרי עדיפויות',
+    priority_number: 'עדיפות',
     distribution_areas: 'אזורי חלוקה',
 };
 

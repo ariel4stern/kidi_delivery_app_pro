@@ -30,9 +30,9 @@ class PriGetByDayNumber(BaseModel):
 
 class PatchDistributionLine(BaseModel):
     day: str = Field(...,min_length=1,max_length=10)
-    stores_numbers: Optional[List[int]] = Field(None,min_length=1)
-    distribution_priorities: Optional[List[int]] = Field([],min_length=1)
-    distribution_areas: Optional[List[str]] = Field([],min_length=1)
+    stores_numbers: Optional[List[int]] = None
+    distribution_priorities: Optional[List[int]] = None
+    distribution_areas: Optional[List[str]] = None
 
 class UpdatePointPriorities(BaseModel):
     day : str = Field(...,min_length=3,max_length=12)
@@ -55,14 +55,19 @@ def get_delivery(day:str):
     return {'status': 'הפעולה הצליחה',
             'data': dist_line}
 
-@delivery_router.get('/')
+@delivery_router.post('/priority')
 def get_priority_by_day_number(day_number: PriGetByDayNumber):
     existing_priorities = get_distribution_line(day=day_number.day)
     if existing_priorities is None:
         raise HTTPException(status_code=404, detail="day mentioned split_priorities not found")
     existing_priorities_store_numbers = existing_priorities['stores_numbers']
     existing_priorities_numbers = existing_priorities['priorities_numbers']
-    pri_value = existing_priorities_numbers[existing_priorities_store_numbers.index(day_number.store_number)]
+    if day_number.store_number not in existing_priorities_store_numbers:
+        raise HTTPException(status_code=404, detail='החנות לא נמצאה בקו החלוקה.')
+    index = existing_priorities_store_numbers.index(day_number.store_number)
+    if index >= len(existing_priorities_numbers):
+        raise HTTPException(status_code=409, detail='לא הוגדרה עדיפות לחנות זו.')
+    pri_value = existing_priorities_numbers[index]
     return {
         "status": "success",
         "data": pri_value
@@ -74,12 +79,23 @@ def patch_existing_distribution_line(updating_distribution_line:PatchDistributio
     if existing_distribution_line is None:
         raise HTTPException(status_code=404,detail=f'היום {_he_day(updating_distribution_line.day)} לא נמצא.')
 
+    stores = updating_distribution_line.stores_numbers
+    priorities = updating_distribution_line.distribution_priorities
+    if stores is not None and (any(n <= 0 for n in stores) or len(stores) != len(set(stores))):
+        raise HTTPException(status_code=400, detail='מספרי החנויות חייבים להיות חיוביים וללא כפילויות.')
+    if stores is not None and priorities is None:
+        previous = dict(zip(existing_distribution_line['stores_numbers'], existing_distribution_line['priorities_numbers']))
+        priorities = [previous.get(n, 1) for n in stores]
+    effective_stores = stores if stores is not None else existing_distribution_line['stores_numbers']
+    if priorities is not None and (len(priorities) != len(effective_stores) or any(n <= 0 for n in priorities)):
+        raise HTTPException(status_code=400, detail='יש להזין עדיפות חיובית אחת לכל חנות.')
+
     patched_distribution_line = patch_distribution_line(day=updating_distribution_line.day,
-                                                         stores_numbers_l=updating_distribution_line.stores_numbers,
+                                                         stores_numbers_l=stores,
                                                         distribution_area_l=updating_distribution_line.distribution_areas,
-                                                        pri_list=updating_distribution_line.distribution_priorities,)
+                                                        pri_list=priorities,)
     if patched_distribution_line == 0:
-        raise HTTPException(status_code=400,detail='לא הוזן שום שינוי. מלא מספרי חנויות, אזורים או את שניהם.')
+        raise HTTPException(status_code=400,detail='לא הוזן שום שינוי. מלא מספרי חנויות, עדיפויות או אזורים.')
 
     if patched_distribution_line == 1:
         raise HTTPException(status_code=404,detail=f'לא נמצא קו חלוקה ליום {_he_day(updating_distribution_line.day)}.')
@@ -102,7 +118,8 @@ def update_priorities_store(to_update: UpdatePointPriorities):
     store_numbers_existing = existing_priorities['stores_numbers']
     if store_number not in store_numbers_existing:
         raise HTTPException(status_code=404, detail=f"store_number: {store_number} from delivery_router, day {day} not found")
-    priority_numbers_existing = existing_priorities['priorities_numbers']
+    priority_numbers_existing = existing_priorities['priorities_numbers'][:len(store_numbers_existing)]
+    priority_numbers_existing.extend([1] * (len(store_numbers_existing) - len(priority_numbers_existing)))
     store_number_index = store_numbers_existing.index(store_number)
     priority_numbers_existing[store_number_index] = priority_number
     updated_priorities = patch_distribution_line(day=day,stores_numbers_l=None,distribution_area_l=None,pri_list=priority_numbers_existing)

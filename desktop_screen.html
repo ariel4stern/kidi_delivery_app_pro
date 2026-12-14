@@ -34,6 +34,8 @@ const nav = {level: 0, l1: null, l2: null};      /* level 0: main bookmark, 1: t
 let activeWizard = null;
 let pollTimer = null;
 let notice = null;
+let reallocationStateKnown = false;
+let allocationInProgress = false;
 
 const dayOptions = (selected = '') => DAYS.map(d =>
     `<option value="${d.value}" ${d.value === selected ? 'selected' : ''}>${d.label}</option>`).join('');
@@ -50,11 +52,34 @@ async function loadDrivers() {
 }
 
 async function loadState() {
+    reallocationStateKnown = false;
+    appState.reallocation_enabled = false;
+    updateReallocationBookmark();
     const r = await api('/api/admin/state');
     if (r.ok) {
         Object.assign(appState, r);
-        $('todayLine').textContent = `היום: יום ${r.day_he}, ${r.date}` + (r.build ? `  |  גרסה: ${r.build}` : '');
     }
+    reallocationStateKnown = !!r.ok;
+    appState.reallocation_enabled = !!(r.ok && r.reallocation_enabled);
+    updateReallocationBookmark();
+    return r;
+}
+
+function updateClock() {
+    const now = new Date();
+    const time = now.toLocaleTimeString('he-IL', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+    $('todayLine').textContent = `היום: יום ${DAYS[now.getDay()].label}, ${now.toLocaleDateString('he-IL')} ${time}`;
+}
+
+function updateReallocationBookmark() {
+    const button = $('col0').querySelector('button[data-id="realloc"]');
+    if (!button) return;
+    const disabled = !reallocationStateKnown || !appState.reallocation_enabled || allocationInProgress;
+    button.disabled = disabled;
+    button.setAttribute('aria-disabled', String(disabled));
+    button.title = !reallocationStateKnown ? 'מצב החלוקה אינו ידוע כרגע.'
+        : allocationInProgress ? 'החלוקה מחדש מתבצעת.'
+            : !appState.reallocation_enabled ? 'ניתן לחלק מחדש רק לאחר שינוי בספירה או כשאין ספירה להיום.' : '';
 }
 
 function startPolling(fn) {
@@ -162,6 +187,7 @@ function renderCols() {
         bar.innerHTML = backButton('לסימניות הראשיות') + `<div class="bar-title">${escapeHtml(nav.l1.label)}</div>` + nav.l1.children.map(c =>
             `<button class="bookmark ${nav.l2 === c ? 'active' : ''}" data-id="${c.id}">${escapeHtml(c.label)}</button>`).join('');
         bar.querySelectorAll('button[data-id]').forEach(b => b.onclick = () => selectL2(nav.l1.children.find(c => c.id === b.dataset.id)));
+        updateReallocationBookmark();
     }
     $('backBtn').onclick = goBack;
 }
@@ -420,7 +446,11 @@ function mergedBase(host) {
         ${hintBox('כל החנויות של היום עם הכמויות והנהג. שורה עם "ללא נהג" היא חנות שלא שויכה לנהג. הטבלה מתרעננת אוטומטית כל 15 שניות. בחר פעולה מהסימניות משמאל.')}
         ${msgBox('mergedMsg')}<div id="mergedTable"></div>` ) + '<div id="subPanel"></div>';
     refreshMerged(true);
-    startPolling(() => refreshMerged(false));
+    refreshReallocationEligibility();
+    startPolling(() => {
+        refreshMerged(false);
+        refreshReallocationEligibility();
+    });
 }
 
 function renderMerged(rows) {
@@ -436,6 +466,10 @@ async function refreshMerged(showMsg) {
     renderMerged(r.rows || []);
     if ($('mergedMsg') && (showMsg || !r.ok)) showResult('mergedMsg', r);
     return r;
+}
+
+async function refreshReallocationEligibility() {
+    return loadState();
 }
 
 function viewExcel(host) {
@@ -483,20 +517,25 @@ async function viewUpdateCount(host) {
     $('ucBtn').onclick = async () => {
         const res = await withBusy($('ucBtn'), () => api('/api/admin/update-store-count', 'POST', {
             store_number: val('ucStore'), cartoons_count: val('ucC'), bags_count: val('ucB'), note: val('ucN')}));
-        if (res.ok) appState.reallocation_enabled = true;
         await viewUpdateCount(host);
         showResult('msg', res);
         refreshMerged(false);
+        await refreshReallocationEligibility();
     };
 }
 
 async function viewRealloc(host) {
-    await loadState();
+    const state = await loadState();
     const title = 'חלוקה סחורה לנהגים מחדש';
-    const hint = 'מבצע שוב את חלוקת הסחורה לנהגים לפי טבלת הספירה העדכנית (אותה פעולה כמו Confirm And Continue במסך המובייל). הפעולה מתבצעת רק אחרי שעודכנה כמות של חנות בסימנייה "עדכון כמות חנות".';
-    if (!appState.reallocation_enabled) {
+    const hint = 'מבצע שוב את חלוקת הסחורה לנהגים. ניתן לחלק מחדש כאשר טבלת הספירה השתנתה מאז החלוקה האחרונה, או כשאין ספירה להיום.';
+    if (!state.ok) {
         host.innerHTML = panel(`<h3>${title}</h3>${hintBox(hint)}${msgBox()}`);
-        const locked = {ok: false, info: true, message: 'לא ניתן לחלק מחדש: עדיין לא עודכנה כמות של חנות. עדכן קודם כמות בסימנייה "עדכון כמות חנות".'};
+        showResult('msg', state);
+        return;
+    }
+    if (!state.reallocation_enabled) {
+        host.innerHTML = panel(`<h3>${title}</h3>${hintBox(hint)}${msgBox()}`);
+        const locked = {ok: false, info: true, message: 'לא ניתן לחלק מחדש: טבלת הספירה לא השתנתה מאז החלוקה האחרונה.'};
         showMessage(host.querySelector('.message'), 'info', locked.message);
         showToast(locked);
         return;
@@ -505,12 +544,18 @@ async function viewRealloc(host) {
         title, hint,
         confirmText: 'הסחורה תחולק לנהגים מחדש לפי הספירה הנוכחית. להמשיך?',
         run: async () => {
-            const r = await api('/api/admin/reallocate', 'POST', {});
-            if (r.ok) {
-                appState.reallocation_enabled = false;
-                renderMerged(r.rows || []);
+            allocationInProgress = true;
+            updateReallocationBookmark();
+            try {
+                const r = await api('/api/admin/reallocate', 'POST', {});
+                if (r.ok) {
+                    renderMerged(r.rows || []);
+                }
+                return r;
+            } finally {
+                allocationInProgress = false;
+                await refreshReallocationEligibility();
             }
-            return r;
         },
     });
 }
@@ -892,6 +937,7 @@ async function viewExtra(host) {
             const label = escapeHtml(p.label) + (p.required ? ' *' : '');
             let control;
             if (p.type === 'day') control = `<select id="${id}"><option value="">בחר יום...</option>${dayOptions()}</select>`;
+            else if (p.type === 'delivery_store') control = `<select id="${id}" disabled><option value="">בחר קודם יום</option></select>`;
             else if (p.type === 'stores_table') control = storesTableHtml(id);
             else if (func.id === 'insert_new_driver' && p.name === 'phone')      /* default: a random 9 digits number, the admin may change it */
                 control = `<input id="${id}" inputmode="numeric" maxlength="10" value="${randomPhone()}">`;
@@ -905,13 +951,32 @@ async function viewExtra(host) {
             const v = paramValue(p, i);
             return !p.required || (Array.isArray(v) ? v.length > 0 : v !== '');
         }));
+        if (func.id === 'update_priorities_store') {
+            const day = $('exp_0'), store = $('exp_1');
+            day.onchange = async () => {
+                const selectedDay = day.value;
+                store.disabled = true;
+                store.innerHTML = '<option value="">טוען חנויות...</option>';
+                checkRun();
+                if (!selectedDay) { store.innerHTML = '<option value="">בחר קודם יום</option>'; return; }
+                const r = await api('/api/admin/generic/call', 'POST', {router: 'b_router_delivery', function: 'get_delivery', params: {day: selectedDay}});
+                if (day.value !== selectedDay || !$('exp_1') || $('exp_1') !== store) return;
+                if (!r.ok) { store.innerHTML = '<option value="">לא ניתן לטעון חנויות</option>'; showResult('msg', r); return; }
+                const line = r.result.data;
+                store.innerHTML = '<option value="">בחר חנות...</option>' + line.stores_numbers.map((n, i) =>
+                    `<option value="${n}">${escapeHtml(n)} — עדיפות ${escapeHtml(line.priorities_numbers[i] ?? 'לא הוגדרה')}</option>`).join('');
+                store.disabled = false;
+                checkRun();
+            };
+        }
         $('exForm').addEventListener('input', checkRun);      /* also for rows added later to a stores table */
         $('exForm').addEventListener('click', () => setTimeout(checkRun, 0));
         $('exRun').onclick = async () => {
-            if (/^(delete|refresh|reset)/.test(func.id) && !confirm('זו פעולת מחיקה או איפוס. להמשיך?')) return;
+            const destructive = /^(delete|refresh|reset)/.test(func.id);
+            if (destructive && !confirm(func.hint + '\n\nלהמשיך?')) return;
             const params = {};
             func.params.forEach((p, i) => params[p.name] = paramValue(p, i));
-            const r = await withBusy($('exRun'), () => api('/api/admin/generic/call', 'POST', {router: group.id, function: func.id, params}));
+            const r = await withBusy($('exRun'), () => api('/api/admin/generic/call', 'POST', {router: group.id, function: func.id, params, confirmed: destructive}));
             showResult('msg', r);
             renderGenericResult(r);
             if (r.ok && func.id === 'insert_new_driver') {
@@ -1003,7 +1068,15 @@ function renderGenericResult(r) {
     }
     if (!r.ok || r.result === undefined || r.result === null) { box.innerHTML = ''; return; }
     /* the answer of the function as a table (never as JSON text) */
-    const rows = findRows(r.result);
+    let rows = findRows(r.result);
+    const data = r.result && r.result.data;
+    const lines = Array.isArray(data) ? data : (data && data.stores_numbers ? [data] : []);
+    if (lines.length && lines.every(line => Array.isArray(line.stores_numbers))) {
+        rows = lines.flatMap(line => line.stores_numbers.length
+            ? line.stores_numbers.map((store_number, i) => ({day: line.day, store_number,
+                priority_number: line.priorities_numbers[i], distribution_areas: line.distribution_areas}))
+            : [{day: line.day, store_number: '', priority_number: '', distribution_areas: line.distribution_areas}]);
+    }
     box.innerHTML = '<h3>תוצאה</h3><div id="exTable"></div>';
     if (rows) renderTable('exTable', rows);
     else renderTable('exTable', scalarRows(r.result), {columns: ['field', 'value'], labels: {field: 'שדה', value: 'ערך'},
@@ -1067,7 +1140,16 @@ function viewCountStorage(host) {
 }
 
 /* ===================================================================== start */
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && nav.l1 && nav.l1.id === 'merged') {
+        refreshMerged(false);
+        refreshReallocationEligibility();
+    }
+});
+
 (async function init() {
+    updateClock();
+    setInterval(updateClock, 1000);
     await loadState();
     renderCols();
     showWelcome();

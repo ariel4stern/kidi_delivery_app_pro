@@ -1,4 +1,6 @@
 import sqlite3
+import json
+from datetime import date
 from contextlib import contextmanager
 from typing import List, Dict, Iterator, Any
 
@@ -36,6 +38,29 @@ def create_counting_table() -> None:
 
     with get_connection() as conn:
         conn.execute(query)
+        conn.execute('CREATE TABLE IF NOT EXISTS counting_day (id INTEGER PRIMARY KEY CHECK (id = 1), day TEXT NOT NULL)')
+        conn.execute("INSERT OR IGNORE INTO counting_day VALUES (1, date('now', 'localtime'))")
+        conn.execute('CREATE TABLE IF NOT EXISTS allocation_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), day TEXT NOT NULL, data TEXT NOT NULL)')
+        for operation in ('INSERT', 'UPDATE', 'DELETE'):
+            conn.execute(f'''CREATE TRIGGER IF NOT EXISTS counting_day_{operation.lower()}
+                AFTER {operation} ON counting_table BEGIN
+                UPDATE counting_day SET day = date('now', 'localtime') WHERE id = 1;
+                END''')
+
+def counting_state():
+    today = date.today().isoformat()
+    with get_connection() as conn:
+        day = conn.execute('SELECT day FROM counting_day WHERE id = 1').fetchone()
+        rows = ([dict(row) for row in conn.execute('SELECT * FROM counting_table ORDER BY store_number')]
+                if day and day[0] == today else [])
+        snapshot = conn.execute('SELECT data FROM allocation_snapshot WHERE id = 1 AND day = ?', (today,)).fetchone()
+    data = json.dumps(rows, ensure_ascii=False, sort_keys=True)
+    return rows, not rows or snapshot is None or snapshot[0] != data
+
+def save_allocation_snapshot(rows, day):
+    data = json.dumps(rows, ensure_ascii=False, sort_keys=True)
+    with get_connection() as conn:
+        conn.execute('INSERT OR REPLACE INTO allocation_snapshot (id, day, data) VALUES (1, ?, ?)', (day, data))
 
 def get_row_counting_table(store_number:float) -> Dict[str,Any] | None :
     query = '''
@@ -47,7 +72,7 @@ def get_row_counting_table(store_number:float) -> Dict[str,Any] | None :
         return dict(row)
 def get_all_rows_counting_table() -> List[Dict[str,Any]] | None :
     query = '''
-    SELECT * FROM counting_table
+    SELECT * FROM counting_table ORDER BY store_number
     '''
     try:
         with get_connection() as conn:

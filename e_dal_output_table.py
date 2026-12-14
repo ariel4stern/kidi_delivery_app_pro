@@ -61,7 +61,7 @@ def insert_auto_fields() -> int :
     today = get_current_day()
     today_numbers = get_today_store_numbers(today)
     if today_numbers is None:
-        return 404
+        raise ValueError(f'No delivery line found for {today}.')
 
     query = '''
     INSERT INTO output_data (store_number)
@@ -89,7 +89,7 @@ def get_row_output(store_number:float) -> Dict[str,Any] | None :
         return dict(row)
 def get_all_rows_output() -> List[Dict[str,Any]] | None :
     query = '''
-    SELECT * FROM output_data
+    SELECT * FROM output_data ORDER BY store_number
     '''
     try:
         with get_connection() as conn:
@@ -126,7 +126,7 @@ def insert_row_output(store_number:float, cartoons_count,bags_count, driver_id ,
     return get_row_output(store_number)
 
 def patch_output_row(store_number,cartoons_count,bags_count,driver_id,note) -> int | Dict[str,Any] | None:
-    if all(not x for x in [cartoons_count,bags_count,driver_id,note]):
+    if all(x is None for x in [cartoons_count,bags_count,driver_id,note]):
         print('store_number must be provided and with him driver_id')
         return 0
 

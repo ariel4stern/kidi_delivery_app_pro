@@ -99,8 +99,8 @@ def convert_output_table_to_df():
     dataframe = pd.DataFrame(rows).drop(columns=['driver_id','driver_name'])
     return dataframe
 
-def search_possible_point(possible_cartoons,driver_id,day):
-    counting_table = pd.DataFrame(get_counting_data()['data'])
+def search_possible_point(possible_cartoons,driver_id,day, counting_rows=None):
+    counting_table = pd.DataFrame(get_counting_data()['data'] if counting_rows is None else counting_rows)
     all_point_for_driver = get_all_point_by_driver_day(driver_id,day)
     df_f = counting_table[counting_table["store_number"].isin(all_point_for_driver)]
     df_f['sum_store'] = df_f['cartoons_count'] + df_f['bags_count']
@@ -120,9 +120,9 @@ def search_possible_point(possible_cartoons,driver_id,day):
 
     return {"highest":highest,"cartoons_count":cartoon_count,"bags_count":bags_count}
 
-def allocation_division_distribution_points() -> pd.DataFrame | None :
+def allocation_division_distribution_points(counting_rows=None) -> pd.DataFrame | None :
     today = str(get_current_day())
-    dataframe_copy = pd.DataFrame(get_counting_data()['data'])
+    dataframe_copy = pd.DataFrame(get_counting_data()['data'] if counting_rows is None else counting_rows)
     print(dataframe_copy)
     if dataframe_copy.empty:
         raise ValueError("Table counting is empty")
@@ -197,7 +197,7 @@ def allocation_division_distribution_points() -> pd.DataFrame | None :
             print(f'לנהג {point['driver_name']} אין מקום.')
             possible_point = search_possible_point(possible_cartoons=possible_cartoons,
                                                    driver_id=driver_id,
-                                                   day=today)
+                                                   day=today, counting_rows=counting_rows)
             print("possible_point:",possible_point)
             if possible_point["highest"] != 0:
                 patch_output_data(store_number=possible_point['highest'],
@@ -292,7 +292,7 @@ def allocation_division_distribution_points() -> pd.DataFrame | None :
             print(f'לנהג {point['driver_name']} אין מקום.')
             possible_point = search_possible_point(possible_cartoons=possible_cartoons,
                                                    driver_id=driver_id,
-                                                   day=today)
+                                                   day=today, counting_rows=counting_rows)
             print("possible_point:",possible_point)
             if possible_point['highest'] != 0:
                 patch_output_data(store_number=possible_point['highest'],

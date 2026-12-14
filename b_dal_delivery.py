@@ -119,7 +119,10 @@ def get_distribution_line(day: str) -> None | Dict[ str, List[str] | List[int] ]
 
         return result
 def get_distribution_lines_table() -> List[Dict[str, List[int] | List[str]]] | None :
-    query = '''SELECT * FROM distribution_lines;'''
+    query = '''SELECT * FROM distribution_lines ORDER BY CASE day
+        WHEN 'sunday' THEN 1 WHEN 'monday' THEN 2 WHEN 'tuesday' THEN 3
+        WHEN 'wednesday' THEN 4 WHEN 'thursday' THEN 5 WHEN 'friday' THEN 6
+        WHEN 'saturday' THEN 7 ELSE 8 END, day;'''
 
     try:
         with get_connection() as conn:
@@ -205,17 +208,20 @@ def update_delivery_day(day: str, store_number: int) -> bool | None:
 
     numbers = existing_distribution_lines['stores_numbers'].copy()
     numbers.append(store_number)
+    priorities = existing_distribution_lines['priorities_numbers'][:len(numbers) - 1]
+    priorities.extend([1] * (len(numbers) - 1 - len(priorities)))
+    priorities.append(1)
 
     query = '''
     UPDATE distribution_lines
-    SET stores_numbers = ?
+    SET stores_numbers = ?, priorities_numbers = ?
     WHERE day = ?;
     '''
 
     with get_connection() as conn:
         cursor = conn.execute(
             query,
-            (json.dumps(numbers), day)
+            (json.dumps(numbers), json.dumps(priorities), day)
         )
 
         return cursor.rowcount > 0
@@ -228,7 +234,8 @@ def remove_number_from_delivery_day(day: str, store_number: int) -> bool:
         return False
 
     numbers = existing_distribution_lines['stores_numbers'].copy()
-    pris = existing_distribution_lines['priorities_numbers'].copy()
+    pris = existing_distribution_lines['priorities_numbers'][:len(numbers)]
+    pris.extend([1] * (len(numbers) - len(pris)))
 
     if store_number not in numbers:
         print('store number not in distribution lines')
@@ -250,9 +257,7 @@ def remove_number_from_delivery_day(day: str, store_number: int) -> bool:
 
 def clear_distribution_line(day:str) -> bool :
     done = patch_distribution_line(day, [],[],[])
-    if not done:
-        return False
-    return True
+    return done == 3
 
 def delete_distribution_line_table() -> bool :
     query = '''

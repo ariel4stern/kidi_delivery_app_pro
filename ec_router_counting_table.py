@@ -27,7 +27,7 @@ class CountingData(BaseModel):
 class PatchCountingData(BaseModel):
     cartoons_count : Optional[int] = Field(default=None,ge=0)
     bags_count : Optional[int] = Field(default=None,ge=0)
-    note : Optional[str] = Field(default='')
+    note : Optional[str] = Field(default=None)
 
 
 @counting_router.get("/")

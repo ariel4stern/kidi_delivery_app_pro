@@ -65,7 +65,7 @@ def initialize_stores() -> bool:
     return True
 
 def get_store_table()  :
-    query = '''SELECT * FROM stores;'''
+    query = '''SELECT * FROM stores ORDER BY store_number;'''
 
     try:
         with get_connection() as conn:

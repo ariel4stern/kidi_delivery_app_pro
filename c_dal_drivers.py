@@ -76,7 +76,7 @@ def get_driver(driver_id: int) -> Dict[str, Any] | None :
         return dict(row)
 def get_all_drivers() -> List[ Dict[str, Any] ] | None :
     query = '''
-    SELECT * FROM drivers;'''
+    SELECT * FROM drivers ORDER BY driver_id;'''
     try:
         with get_connection() as conn:
             rows = conn.execute(query).fetchall()
@@ -89,7 +89,7 @@ def get_all_drivers() -> List[ Dict[str, Any] ] | None :
         raise
 def get_drivers_name_ids() -> List[Dict[str,Any]] | None:
     query ='''
-    SELECT driver_id,driver_name FROM drivers;'''
+    SELECT driver_id,driver_name FROM drivers ORDER BY driver_id;'''
     with get_connection() as conn:
         rows = conn.execute(query).fetchall()
         if not rows:
@@ -97,7 +97,7 @@ def get_drivers_name_ids() -> List[Dict[str,Any]] | None:
         return [dict(r) for r in rows]
 def get_drivers_name_ids_status() -> List[Dict[str,Any]]| None:
     query ='''
-    SELECT driver_id,driver_name,driver_status FROM drivers;'''
+    SELECT driver_id,driver_name,driver_status FROM drivers ORDER BY driver_id;'''
     with get_connection() as conn:
         rows = conn.execute(query).fetchall()
         if not rows:
@@ -121,7 +121,7 @@ def get_max_cartoons(d_id:int)->int|None:
         return row[0]
 def get_available_drivers()->List[ Dict[str, Any] ] | None :
     query = '''
-    SELECT driver_id,driver_status FROM drivers WHERE driver_status like "available";'''
+    SELECT driver_id,driver_status FROM drivers WHERE driver_status like "available" ORDER BY driver_id;'''
     with get_connection() as conn:
         rows = conn.execute(query,).fetchall()
         if not rows:

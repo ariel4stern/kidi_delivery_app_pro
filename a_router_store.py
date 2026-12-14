@@ -80,7 +80,7 @@ def delete_existing_store(store_number: int):
     if not done:
         raise HTTPException(status_code=409, detail=f'לא ניתן היה למחוק את חנות {store_number}.')
     return {'status': 'הפעולה הצליחה', 'deleted_store': existing_store}
-@stores_router.delete('/del/refresh')
+@stores_router.delete('/refresh')
 def refresh_stores():
     re_done = delete_stores_table()
     if not re_done:

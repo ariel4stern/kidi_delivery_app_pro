@@ -30,10 +30,10 @@ class OutputData(BaseModel):
     note : Optional[str] = Field(default='')
 
 class PatchOutputData(BaseModel):
-    cartoons_count : Optional[int] = Field(...,ge=0)
-    bags_count : Optional[int] = Field(...,ge=0)
+    cartoons_count : Optional[int] = Field(default=None,ge=0)
+    bags_count : Optional[int] = Field(default=None,ge=0)
     driver_id : Optional[int] = Field(None,gt=0)
-    note : Optional[str] = Field(default='')
+    note : Optional[str] = Field(default=None)
 
 
 @output_router.get("/")
@@ -110,9 +110,7 @@ def delete_output_data_by_number(store_number:int):
 
 @output_router.delete("/delete/table")
 def refresh_output_table_data():
-    deleted = delete_output_table()
-    if not deleted:
-        raise HTTPException(status_code=404, detail="הטבלה הראשית של היום ריקה, אין מה לאפס.")
+    delete_output_table()
     if not initialize_output_table():
         raise HTTPException(status_code=404, detail="הטבלה הראשית של היום כשלה בתהליך אתחול.")
     return {
