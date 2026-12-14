@@ -180,8 +180,11 @@ def patch_driver(d_id:int,d_name,d_phone,d_cartoons_count
         query = query + ' driver_phone = ?,'
         parameters.append(d_phone)
 
-    if d_cartoons_count is not None:
+    if d_cartoons_count is not None and d_cartoons_count > 0:
+        query = query + ' cartoons_count = (cartoons_count + ?),'
+        parameters.append(d_cartoons_count)
 
+    elif d_cartoons_count is not None and int(d_cartoons_count) == 0:
         query = query + ' cartoons_count = ?,'
         parameters.append(d_cartoons_count)
 
@@ -195,8 +198,6 @@ def patch_driver(d_id:int,d_name,d_phone,d_cartoons_count
 
     query = query.rstrip(", ") + ' WHERE driver_id = ?;'
     parameters.append(d_id)
-    print(query,parameters)
-
     try:
         with get_connection() as conn:
             cursor = conn.execute(query, parameters)
@@ -206,8 +207,7 @@ def patch_driver(d_id:int,d_name,d_phone,d_cartoons_count
     except sqlite3.IntegrityError as e:
         print(str(e))
         return 2
-
-    return get_driver(d_id)
+    return 3
 def update_driver_available_not(driver_id:int,able_str:str) -> Tuple[int,str] | int :
     query = '''
     UPDATE drivers SET driver_status = ? WHERE driver_id = ?;'''

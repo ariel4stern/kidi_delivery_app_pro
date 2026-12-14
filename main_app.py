@@ -52,7 +52,6 @@ from a_dal_stores import initialize_stores, get_store_name
 from b_dal_delivery import (
     initialize_delivery_table,
     get_distribution_line,
-    update_delivery_day,
     remove_number_from_delivery_day,
     patch_distribution_line,
 )
@@ -94,6 +93,7 @@ from f_functions import (
     convert_output_table_to_df,
     driver_name_to_hebrow,
     export_excel,
+    get_cartoons_bags_count,
     insert_to_output_two_all_null,
     merged_output_tables,
 )
@@ -324,12 +324,29 @@ def output_two_rows():
         return []
 
 
+def fill_unassigned_counts(row):
+    """A store without a driver can be saved with 0 cartoons/bags: take its amounts from today's counting table."""
+    if (row.get('cartoons_count') or 0) + (row.get('bags_count') or 0) > 0 or row.get('driver_id') not in (None, ''):
+        return
+    main_row = get_row_output(row['store_number'])
+    if main_row is not None and main_row.get('driver_id') is not None:
+        return                      # the store is split between a driver and this table: keep the stored values
+    cartoons, bags = get_cartoons_bags_count(row['store_number'])
+    if cartoons is not None:
+        row['cartoons_count'], row['bags_count'], row['store_count'] = cartoons, bags, cartoons + bags
+
+
 def output_two_unassigned():
-    """Only the stores that do not belong to any driver (with the store name for the screen)."""
-    rows = [r for r in output_two_rows() if r.get('driver_id') in (None, '')]
+    """All the rows of get_output_data_two() (the stores that had no driver after the allocation) for the screen:
+    with the store name and the driver (empty while the store still needs a driver)."""
+    rows = output_two_rows()
     for r in rows:
         r['store_number'] = num(r['store_number'])
+        fill_unassigned_counts(r)
         r['store_name'] = store_label(r['store_number'])
+        if r.get('driver_name'):
+            r['driver_name'] = driver_name_to_hebrow(r['driver_name'])
+    rows.sort(key=lambda r: (r.get('driver_id') not in (None, ''), r['store_number']))     # still without a driver first
     return rows
 
 
@@ -455,22 +472,23 @@ def apply_notes(rows):
 
 
 def run_allocation(rows):
-    """Resets the allocation state (so it can safely run again) and runs the allocation."""
+    """Every call does, in this order:
+    1. patch_existing_driver(cartoons_count=0, status='available') for every driver that was available today
+    2. refresh_output_table_data() and refresh_output_table_data_two() (both output tables start clean)
+    3. the allocation itself (+ the stores without a driver into output_data_two)
+    4. delete_counting_storage_by_date() for today and right after it insert_row_from_dal_counting_table()
+       (the storage of today is the same as today's counting table)."""
     reset_day_drivers()
-    try:
-        eb_router.refresh_output_table_data_two()
-    except HTTPException:
-        pass
-    for row in get_all_rows_output() or []:
-        update_output_count_driver_null(row['store_number'], 0, 0, None)
+    refresh_base_tables()
 
     before = {d['driver_id'] for d in (get_available_drivers() or [])}
-    allocation_division_distribution_points(build_counting_df(rows))
+    allocation_division_distribution_points()
     after = {d['driver_id'] for d in (get_available_drivers() or [])}
     STATE['auto_unavailable'] = sorted(before - after)
 
     insert_to_output_two_all_null()
     apply_notes(rows)
+    save_today_counting_to_storage()
 
 
 def save_today_counting_to_storage(year=None, month=None, day=None):
@@ -629,9 +647,7 @@ def mobile_confirm(body: dict | None = Body(default=None)):
     # 3. the allocation runs again and the drivers are re-allocated for the stores
     run_allocation(rows)
 
-    # 4. the storage holds the final counting of today (so it is the same as the counting table)
-    save_today_counting_to_storage()
-
+    # 4. (inside run_allocation) the storage of today was deleted and saved again from the counting table
     STATE['reallocation_enabled'] = False
     assigned, unassigned = allocation_summary()
     return ok(f'הספירה נשמרה והחלוקה בוצעה בהצלחה. {assigned} חנויות שויכו לנהגים, {unassigned} חנויות נשארו ללא נהג.',
@@ -701,7 +717,7 @@ def admin_point_assignments():
     for store in sorted({num(x) for x in df['store_number']}):
         driver_id, driver_name = None, None
         try:
-            point = d_router.get_point_distributions(day=day, point=int(store))['distribution_point']
+            point = d_router.get_point_distributions(day=day, point=int(store))['data']
             driver_id = point.get('driver_id')
             driver_name = driver_name_to_hebrow(point['driver_name']) if point.get('driver_name') else None
         except HTTPException:
@@ -853,7 +869,7 @@ def counting_totals() -> int:
 @safe
 def admin_save_storage_state():
     total = counting_totals()
-    return ok('נטען.', total=total, can_save=total < 2)
+    return ok('נטען.', total=total, can_save=total > 2)
 
 
 @admin.post('/save-storage')
@@ -869,8 +885,8 @@ def admin_save_storage(body: dict | None = Body(default=None)):
     if year <= 2025:
         raise Fail('השנה חייבת להיות 2026 ומעלה.')
     total = counting_totals()
-    if total >= 2:
-        raise Fail(f'לא ניתן לשמור לאחסון: סך הקרטונים והשקים בספירה היומית הוא {total}, והוא חייב להיות קטן מ-2.')
+    if total <= 2:
+        raise Fail(f'לא ניתן לשמור לאחסון: סך הקרטונים והשקים בספירה היומית הוא {total}, והוא חייב להיות גדול מ-2.')
     deleted = save_today_counting_to_storage(year, month, day)
     prefix = f'הספירה הקודמת בתאריך {day:02d}/{month:02d}/{year} נמחקה, ו' if deleted \
         else f'לא הייתה ספירה שמורה בתאריך {day:02d}/{month:02d}/{year}, ו'
@@ -947,8 +963,6 @@ def db_delivery_day(body: dict | None = Body(default=None)):
         raise Fail(f'היום {HE_DAYS[day]} לא נמצא בטבלת קווי החלוקה.')
     if store in line['stores_numbers']:
         raise Fail(f'חנות {store} כבר נמצאת בקו החלוקה של יום {HE_DAYS[day]}.')
-    if not update_delivery_day(day, store):
-        raise Fail(f'הוספת חנות {store} ליום {HE_DAYS[day]} נכשלה.')
     return ok(f'חנות {store} נוספה לקו החלוקה של יום {HE_DAYS[day]}.',
               undo={'type': 'delivery_day', 'day': day, 'store_number': store})
 

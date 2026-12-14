@@ -6,7 +6,9 @@ from c_dal_drivers import (
     get_all_drivers,
     insert_driver,
     patch_driver,
-    delete_driver
+    delete_driver,
+    get_available_drivers,
+    rows_exists
 )
 
 drivers_router = APIRouter(
@@ -65,6 +67,7 @@ def patch_existing_driver(driver_id: int, driver: PatchDriver):
 
     updated_driver = patch_driver(driver_id,d_name=driver.name, d_phone=driver.phone,
                                   d_cartoons_count=driver.cartoons_count,d_max_cartoons=driver.max_cartoons,d_status=driver.status)
+
     if updated_driver == 0:
         raise HTTPException(status_code=400,detail="לא הוזן שום שינוי לנהג.")
 
@@ -76,7 +79,7 @@ def patch_existing_driver(driver_id: int, driver: PatchDriver):
 
     return {
         'status': 'הפעולה הצליחה',
-        'data': updated_driver
+        'data': get_driver(driver_id)
     }
 
 @drivers_router.delete("/del/{driver_id}")

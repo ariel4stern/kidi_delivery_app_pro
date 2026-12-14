@@ -173,6 +173,17 @@ def patch_output_row(store_number,cartoons_count,bags_count,driver_id,note) -> i
 
 
 
+    # the row already holds exactly these values (e.g. the allocation writes the same store twice):
+    # nothing to update, but it is not a failure
+    def same(column, value):
+        current = existing_row.get(column)
+        if column == 'note':
+            return (current or '') == (value or '')
+        return current == value
+
+    if all(same(column, value) for column, value in changed_values):
+        return existing_row
+
     query = query.rstrip(', ') + ' WHERE store_number = ?'
     parameters.append(int(store_number))
     query += ' AND (' + ' OR '.join(f'{column} IS NOT ?' for column, _ in changed_values) + ')'

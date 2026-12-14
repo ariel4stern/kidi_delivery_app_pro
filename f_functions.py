@@ -9,6 +9,11 @@ from a_dal_stores import (
 from a_dal_stores import (
     get_store_table
 )
+from b_router_delivery import (
+    PriGetByDayNumber,
+    get_priority_by_day_number,
+    initialize_delivery_table
+)
 from c_dal_drivers import (
     get_cartoons_count,
     get_max_cartoons,
@@ -18,17 +23,30 @@ from c_dal_drivers import (
     update_driver_count,
     update_driver_available_not
 )
-
+from c_router_drivers import (
+    get_available_drivers,
+    get_existing_driver,
+    patch_existing_driver,
+    PatchDriver,
+    rows_exists
+)
 from d_dal_points import (
     get_dist_point,
     rows_exists
-)
 
-from e_dal_output_table import (
+)
+from d_router_points import (
+    get_all_point_by_driver_day,
     get_current_day,
+    get_point_distributions,
+    initialize_point_distributions
+)
+from e_router_output_table import (
+    patch_output_data,
+    PatchOutputData,
+    refresh_output_table_data,
     get_all_rows_output,
-    update_output_number,
-    update_output_count_driver_null
+    initialize_output_table
 )
 
 from e_router_output_table import (
@@ -38,64 +56,40 @@ from e_router_output_table import (
     insert_new_output_row,
     refresh_output_table_data
 )
-from eb_router_output_table_two import (
-    OutputDataTwo,
-    PatchOutputDataTwo,
-    UpdateOutputDataId,
-    update_output_data_two_by_number,
-    insert_new_output_two_row
-)
+from eb_router_output_table_two import (OutputDataTwo,
+                                        insert_new_output_two_row,
+                                        refresh_output_table_data_two,create_output_table_two,get_all_rows_output_two)
+
 from eb_dal_output_table_two import (
     get_all_rows_output_two,
     get_row_output_two,
     insert_row_output_two
 )
+
+from ec_router_counting_table import (
+    get_counting_data_by_number,
+    get_counting_data,
+    insert_new_counting_row
+
+)
 from ec_dal_counting_table import (
     get_row_counting_table,
-    get_all_rows_counting_table,
     insert_row_counting_table,
-    upsert_row_counting_table
+    upsert_row_counting_table,
+)
+
+from ec_router_counting_table import (
+    get_counting_data,
+    get_all_rows_counting_table,
+    create_counting_table,
+    reset_counting_table_data
 )
 from ed_router_counting_storage import (
-    insert_new_counting_row,
     CountingStorage
 )
-from ee_router_split_priorities import (
-    get_priority_by_day_number,
-    PriGetByDayNumber
-)
+
 BASE_DIR = os.getcwd()
 REPORTS_DIR_PATH = Path(BASE_DIR,'distribution_reports')
-
-def counting_confirmation(dataframe: pd.DataFrame):
-    """dataframe columns: store_numbers | cartoons_count | bags_count | note.
-    - output_data.store_count = cartoons + bags  (the allocation by max_cartoons still uses this sum)
-    - counting_table keeps cartoons and bags apart (for the Excel file)."""
-    for i in dataframe.index:
-
-        store_number = int(dataframe.loc[i,'store_numbers'])
-        cartoons_count = int(dataframe.loc[i,'cartoons_count'])
-        bags_count = int(dataframe.loc[i,'bags_count'])
-        note = dataframe.loc[i,'note']
-        if pd.isna(note):
-            note = None
-
-        patched_row = update_output_count_driver_null(st_number=store_number,
-                                                      count=cartoons_count + bags_count,
-                                                      note=note)
-        if patched_row is None:
-            print(f"Not such store number: {store_number}")
-            return False
-
-        counted_row = upsert_row_counting_table(store_number=store_number,
-                                                cartoons_count=cartoons_count,
-                                                bags_count=bags_count,
-                                                note=note)
-        if not isinstance(counted_row,dict):
-            print(f"store number {store_number} was not saved in counting_table")
-            return False
-
-    return True
 
 def convert_output_table_to_df():
     rows = get_all_rows_output()
@@ -104,124 +98,246 @@ def convert_output_table_to_df():
 
     dataframe = pd.DataFrame(rows).drop(columns=['driver_id','driver_name'])
     return dataframe
-def extract_nan_stores(dataframe: pd.DataFrame)-> Tuple[pd.DataFrame | None, pd.DataFrame | None]:
-    not_nan_values = dataframe[dataframe['driver_id'].notna()].copy().sort_values(by=['cartoons_count'],ascending=False).reset_index(drop=True)
-    nan_values = dataframe[dataframe['driver_id'].isna()].copy().sort_values(by=['cartoons_count'],ascending=False).reset_index(drop=True)
 
-    if len(nan_values)==0:
-        return None,None
-    return nan_values,not_nan_values
-def approve_driver_count(d_id:int ,cartoons_count:int,bags_count:int ,note:str,point:float) -> bool | None :
-    cartoons_count_driver = get_cartoons_count(d_id)
+def search_possible_point(possible_cartoons,driver_id,day):
+    counting_table = pd.DataFrame(get_counting_data()['data'])
+    all_point_for_driver = get_all_point_by_driver_day(driver_id,day)
+    df_f = counting_table[counting_table["store_number"].isin(all_point_for_driver)]
+    df_f['sum_store'] = df_f['cartoons_count'] + df_f['bags_count']
+    df_f = df_f.sort_values(by=['sum_store'], ascending=False, ignore_index=True)
+    highest = 0
+    cartoon_count = 0
+    bags_count = 0
+    for i in df_f.index:
+        s_number = int(df_f.loc[i,'store_number'])
+        c_count = int(df_f.loc[i,'cartoons_count'])
+        b_count = int(df_f.loc[i,'bags_count'])
 
-    max_cartoons_per_driver = get_max_cartoons(d_id)
+        if c_count+b_count <= possible_cartoons and highest < c_count+b_count:
+            highest = s_number
+            cartoon_count = c_count
+            bags_count = b_count
 
-    if max_cartoons_per_driver is None or cartoons_count_driver is None:
-        print('Not such driver')
-        return None
-    sum_items = cartoons_count + bags_count
-    if max_cartoons_per_driver < (sum_items + cartoons_count_driver):
-        #poss_cartoons = max_cartoons_per_driver - cartoons_count_driver
+    return {"highest":highest,"cartoons_count":cartoon_count,"bags_count":bags_count}
 
-        data_output_unuse = OutputDataTwo(output_number=point,
-                                            cartoons_count=cartoons_count,
-                                            bags_count=bags_count,
-                                            note=note)
-
-
-        insert_new_output_two_row(data_output_unuse)
-
-        update_driver_available_not(d_id,'un_available')
-        return True
-
-    return False
-
-def allocation_division_distribution_points(dataframe: pd.DataFrame) -> pd.DataFrame | None :
-
-    unfilled_df, filled_df = extract_nan_stores(dataframe)
-    if unfilled_df is None:
-        print('No unfilled data')
-        return None
-
+def allocation_division_distribution_points() -> pd.DataFrame | None :
     today = str(get_current_day())
+    dataframe_copy = pd.DataFrame(get_counting_data()['data'])
+    print(dataframe_copy)
+    if dataframe_copy.empty:
+        raise ValueError("Table counting is empty")
+    store_numbers_with_first_priorities = []
+    store_numbers_with_second_priorities = []
+    for i in dataframe_copy.index:
+        store_number = dataframe_copy.loc[i,'store_number']
+        pri = get_priority_by_day_number(day_number=PriGetByDayNumber(day=today,store_number=store_number))['data']
+        if not isinstance(pri,int):
+            raise ValueError(f"Priority number {pri} is not an integer")
 
-    for i in unfilled_df.index:
-        store_number = int(unfilled_df.loc[i,'store_numbers'])
-        cartoons_count = int(unfilled_df.loc[i,'cartoons_count'])
-        bags_count = int(unfilled_df.loc[i,'bags_count'])
-        note = unfilled_df.loc[i,'note']
+        if pri == 1:
+            store_numbers_with_first_priorities.append(store_number)
+        elif pri == 2:
+            store_numbers_with_second_priorities.append(store_number)
+    # print("store_numbers_with_first_priorities:",store_numbers_with_first_priorities)
+    # print("store_numbers_with_second_priorities:",store_numbers_with_second_priorities)
+    first_df_pri = dataframe_copy[dataframe_copy['store_number'].isin(store_numbers_with_first_priorities)].copy()
+    print(first_df_pri)
+    second_df_pri = dataframe_copy[dataframe_copy['store_number'].isin(store_numbers_with_second_priorities)].copy()
+    print(second_df_pri)
+    #sort_values(by='store_count',ignore_index=True))
+    # print('first_df_pri:',first_df_pri)
+    # print("second_df_pri:",second_df_pri)
 
-        g = GetByDayNumber(day=get_current_day(),store_number=store_number)
-        p_number = get_priority_by_day_number(g)['data']
+    for i in first_df_pri.index:
+        store_number = int(first_df_pri.loc[i, 'store_number'])
+        cartoons_count = int(first_df_pri.loc[i, 'cartoons_count'])
+        bags_count = int(first_df_pri.loc[i, 'bags_count'])
+        store_count = bags_count+cartoons_count
+        note = str(first_df_pri.loc[i, 'note'])
 
-        if p_number > 1:
-            data_for_output_two = OutputDataTwo(output_number=store_number,
-                                              cartoons_count=cartoons_count,
-                                              bags_count=bags_count,
-                                              note=note)
-
-            insert_new_output_two_row(data_for_output_two)
+        if store_count == 0:
+            print(f'{store_number} store_count is 0')
             continue
 
-        point = get_dist_point(today, store_number)
-        if point is None or point['driver_id'] is None:
+        point = get_point_distributions(day=today,point=store_number)['data']
+        print("point:",point['point'])
+        if point['driver_id'] is None:
             print(f'no driver point today for store {store_number}')
-            update_output_count_driver_null(store_number, cartoons_count,bags_count)
+            patch_output_data(store_number=store_number, store_data=PatchOutputData(
+                cartoons_count=cartoons_count,
+                bags_count=bags_count,
+                note=note,
+                driver_id=None
+            ))
             continue
 
         driver_id = int(point['driver_id'])
         available_ids = [d['driver_id'] for d in (get_available_drivers() or [])]
+        if not available_ids:
+            raise ValueError("אין נהגים זמינים!")
 
-        if driver_id not in available_ids:          # un_available -> NaN, always
+        if driver_id not in available_ids:  # un_available -> NaN, always
             print(f'driver {driver_id} not in available drivers')
-            update_output_count_driver_null(store_number, cartoons_count,bags_count)
+            patch_output_data(store_number=store_number, store_data=PatchOutputData(
+                cartoons_count=cartoons_count,
+                bags_count=bags_count,
+                note=note,
+                driver_id=None
+            ))
             continue
 
-        approved_driver = approve_driver_count(d_id=driver_id, cartoons_count=cartoons_count,bags_count=bags_count, point=store_number)
-        if approved_driver:
-            print("approved_driver -- checked")
-            continue                                # driver filled up, remainder already NaN
+        driver_info = get_existing_driver(driver_id)['data']
+        driver_count = driver_info['cartoons_count']
+        max_cartoon_driver = driver_info['max_cartoons_count']
+        possible_cartoons = max_cartoon_driver - driver_count
+        print("store_count:",store_count)
+        print("possible_cartoons:", possible_cartoons)
+        print("store_count > possible_cartoons:",store_count > possible_cartoons)
+        if store_count > possible_cartoons:
+            print(f'לנהג {point['driver_name']} אין מקום.')
+            possible_point = search_possible_point(possible_cartoons=possible_cartoons,
+                                                   driver_id=driver_id,
+                                                   day=today)
+            print("possible_point:",possible_point)
+            if possible_point["highest"] != 0:
+                patch_output_data(store_number=possible_point['highest'],
+                                                       store_data=PatchOutputData(
+                                                           cartoons_count=possible_point['cartoons_count'],
+                                                           bags_count=possible_point['bags_count'],
+                                                           driver_id=driver_id,
+                                                           note=note
+                                                       ))
+                patch_existing_driver(driver_id=driver_id, driver=PatchDriver(cartoons_count=possible_point['cartoons_count']+possible_point['bags_count']))
+                print(f"driver {driver_info['driver_name']} allocated to store {store_number} with {cartoons_count} cartoons and {bags_count} bags\n")
+                continue
+
+            else:
+                insert_new_output_two_row(output_data=OutputDataTwo(
+                    output_number=store_number,
+                    cartoons_count=cartoons_count,
+                    bags_count=bags_count,
+                    note=note
+                ))
+                patch_existing_driver(driver_id=driver_id, driver=PatchDriver(status='un_available'))
+                print(f"point number: {store_number} .  have stay with no driver")
+                continue
+
+
 
         patched_row = patch_output_data(store_number=store_number,
                                         store_data=PatchOutputData(cartoons_count=cartoons_count,
                                                                    bags_count=bags_count,
                                                                     driver_id=driver_id,
-                                                                    note=note if note else ''))['updated_row']
+                                                                    note=note))['updated_row']
 
-        up = update_driver_count(d_id=driver_id, d_cartoons_count=cartoons_count+bags_count)
-        if not up:
+        patched_driver = patch_existing_driver(driver_id=driver_id,driver=PatchDriver(cartoons_count=store_count))['data']
+        print(
+            f"driver {driver_info['driver_name']} allocated to store {store_number} with {cartoons_count} cartoons and {bags_count} bags\n")
+
+        if not isinstance(patched_driver, dict):
             raise ValueError('עדכון כמות הקרטונים של הנהג נכשל.')
 
-        unfilled_df.loc[i, "driver_id"] = int(patched_row["driver_id"])
-        unfilled_df.loc[i, "driver_name"] = str(patched_row["driver_name"])
-        unfilled_df.loc[i, "sum_count"] = cartoons_count+bags_count
-        unfilled_df.loc[i, "note"] = str(patched_row["note"])
-
-    unfilled_df = second_allocation(unfilled_df)
+        first_df_pri.loc[i, "driver_id"] = int(patched_row["driver_id"])
+        first_df_pri.loc[i, "driver_name"] = str(patched_row["driver_name"])
+        first_df_pri.loc[i, "note"] = str(patched_row["note"])
+        first_df_pri.loc[i, "store_count"] = int(patched_row["store_count"])
 
 
-    return pd.concat([filled_df, unfilled_df], ignore_index=True)
+    for i in second_df_pri.index:
+        store_number = int(second_df_pri.loc[i, 'store_number'])
+        cartoons_count = int(second_df_pri.loc[i, 'cartoons_count'])
+        bags_count = int(second_df_pri.loc[i, 'bags_count'])
+        store_count = bags_count+cartoons_count
+        note = str(second_df_pri.loc[i, 'note'])
 
-def second_allocation(dataframe: pd.DataFrame) -> pd.DataFrame :
-    nan_df,not_nan_df = extract_nan_stores(dataframe)
-    for i in nan_df.index:
-        store_number = int(nan_df.loc[i,'point'])
-        dist_point = get_dist_point(day=get_current_day(),point=store_number)
-        driver_id = dist_point["driver_id"]
-        if not dist_point:
-            raise ValueError("no point sceond_allocation")
-        cartoons_count = int(nan_df.loc[i,'cartoons_count'])
-        bags_count = int(nan_df.loc[i,'bags_count'])
+        if store_count == 0:
+            print(f'{store_number} store_count is 0')
+            continue
 
+        point = get_point_distributions(day=today,point=store_number)['data']
+        print("point:",point['point'])
+        if point['driver_id'] is None:
+            print(f'no driver point today for store {store_number}')
+            patch_output_data(store_number=store_number, store_data=PatchOutputData(
+                cartoons_count=cartoons_count,
+                bags_count=bags_count,
+                note=note,
+                driver_id=None
+            ))
+            continue
+
+        driver_id = int(point['driver_id'])
         available_ids = [d['driver_id'] for d in (get_available_drivers() or [])]
+        if not available_ids:
+            raise ValueError("אין נהגים זמינים!")
 
         if driver_id not in available_ids:  # un_available -> NaN, always
             print(f'driver {driver_id} not in available drivers')
-            update_output_count_driver_null(store_number, cartoons_count, bags_count)
+            patch_output_data(store_number=store_number, store_data=PatchOutputData(
+                cartoons_count=cartoons_count,
+                bags_count=bags_count,
+                note=note,
+                driver_id=None
+            ))
             continue
 
-        possible_cartoons_count = int(get_possible_cartoons_count_for_driver(driver_id))
-        possible_stores = nan_df[nan_df['cartoons_count']+nan_df['bags_count'] <= possible_cartoons_count].sort_values(by='sum_count')
+        driver_info = get_existing_driver(driver_id)['data']
+        driver_count = driver_info['cartoons_count']
+        max_cartoon_driver = driver_info['max_cartoons_count']
+        possible_cartoons = max_cartoon_driver - driver_count
+        print("store_count:",store_count)
+        print("possible_cartoons:", possible_cartoons)
+        print("store_count > possible_cartoons:",store_count > possible_cartoons)
+        if store_count > possible_cartoons:
+            print(f'לנהג {point['driver_name']} אין מקום.')
+            possible_point = search_possible_point(possible_cartoons=possible_cartoons,
+                                                   driver_id=driver_id,
+                                                   day=today)
+            print("possible_point:",possible_point)
+            if possible_point['highest'] != 0:
+                patch_output_data(store_number=possible_point['highest'],
+                                                       store_data=PatchOutputData(
+                                                           cartoons_count=possible_point['cartoons_count'],
+                                                           bags_count=possible_point['bags_count'],
+                                                           driver_id=driver_id,
+                                                           note=note
+                                                       ))
+                patch_existing_driver(driver_id=driver_id, driver=PatchDriver(cartoons_count=possible_point['cartoons_count']+possible_point['bags_count']))
+                print(f"driver {driver_info['driver_name']} allocated to store {store_number} with {cartoons_count} cartoons and {bags_count} bags\n")
+                continue
+
+            else:
+                insert_new_output_two_row(output_data=OutputDataTwo(
+                    output_number=store_number,
+                    cartoons_count=cartoons_count,
+                    bags_count=bags_count,
+                    note=note
+                ))
+                patch_existing_driver(driver_id=driver_id, driver=PatchDriver(status='un_available'))
+                print(f"point number: {store_number} .  have stay with no driver")
+                continue
+
+
+
+        patched_row = patch_output_data(store_number=store_number,
+                                        store_data=PatchOutputData(cartoons_count=cartoons_count,
+                                                                   bags_count=bags_count,
+                                                                    driver_id=driver_id,
+                                                                    note=note))['updated_row']
+
+        patched_driver = patch_existing_driver(driver_id=driver_id,driver=PatchDriver(cartoons_count=store_count))['data']
+        print(
+            f"driver {driver_info['driver_name']} allocated to store {store_number} with {cartoons_count} cartoons and {bags_count} bags\n")
+
+        if not isinstance(patched_driver, dict):
+            raise ValueError('עדכון כמות הקרטונים של הנהג נכשל.')
+
+        second_df_pri.loc[i, "driver_id"] = int(patched_row["driver_id"])
+        second_df_pri.loc[i, "driver_name"] = str(patched_row["driver_name"])
+        second_df_pri.loc[i, "note"] = str(patched_row["note"])
+        second_df_pri.loc[i, "store_count"] = int(patched_row["store_count"])
+
+    return pd.concat([first_df_pri, second_df_pri], ignore_index=True)
 
 
 
@@ -265,6 +381,11 @@ def merged_output_tables():
 
     combined = combined.sort_values(by=['store_number', 'source'], kind='stable').reset_index(drop=True)
     combined = add_cartoons_bags_columns(combined)
+    # store_count of a store without a driver can be stored as 0 (its amounts were never written to the row):
+    # the total is always cartoons + bags of the row
+    counted = combined['cartoons_count'].notna()
+    combined.loc[counted, 'store_count'] = (combined.loc[counted, 'cartoons_count'].astype(int)
+                                            + combined.loc[counted, 'bags_count'].astype(int))
     columns = ['source', 'store_number', 'cartoons_count', 'bags_count', 'store_count',
                'driver_id', 'driver_name', 'note']
     combined = combined[[c for c in columns if c in combined.columns]]
@@ -272,9 +393,10 @@ def merged_output_tables():
     combined = combined.astype(object)
     return combined.where(combined.notna(), '')
 
+
 def get_cartoons_bags_count(store_number) -> Tuple[int | None, int | None]:
     """(cartoons, bags) of a store from counting_table. (None, None) = the store was not counted yet."""
-    point = get_row_counting_table(store_number)
+    point = get_counting_data_by_number(counting_number=store_number)['data']
     if point is None:
         return None, None
     return int(point["cartoons_count"] or 0), int(point["bags_count"] or 0)
@@ -488,6 +610,11 @@ def insert_to_output_two_all_null() -> int | None :
 
         if get_row_output_two(st_number) is not None:   # already there (e.g. confirm pressed twice)
             continue
+
+        # a store that never got a driver keeps 0 in output_data: its real amounts are in the counting table
+        counted_cartoons, counted_bags = get_cartoons_bags_count(st_number)
+        if counted_cartoons is not None:
+            cartoons_count, bags_count = counted_cartoons, counted_bags
 
         result = insert_row_output_two(
             store_number=st_number,

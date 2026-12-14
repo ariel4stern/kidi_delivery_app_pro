@@ -41,8 +41,8 @@
     function render() {
         container.innerHTML = `<div class="table-wrap count-table-wrap"><table class="data count-table">
             <thead><tr>
-                <th>${COLUMN_LABELS.store_number}</th><th>${COLUMN_LABELS.store_name}</th>
-                <th>${COLUMN_LABELS.cartoons_count}</th><th>${COLUMN_LABELS.bags_count}</th><th>${COLUMN_LABELS.note}</th>
+                <th>Store Number</th><th>Store Name</th>
+                <th>Cartoons</th><th>Bags</th><th>Note</th>
             </tr></thead><tbody>${stores.map(s => `
             <tr class="store-card" data-store="${s.store_number}">
                 <td class="num">${s.store_number}</td>

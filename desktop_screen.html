@@ -91,6 +91,7 @@ const MENU = [
         id: 'prep', label: 'קדם תהליך ספירה',
         intro: 'פעולות הכנה לפני ספירה יומית: רענון טבלאות, איפוס, שיוך נקודות לנהגים וסימון נהגים.',
         children: [
+            {id: 'prepAll', label: 'הכנה מלאה: רענון, אתחול ואיפוס', view: viewPrepAll},
             {id: 'refresh', label: 'רענון טבלאות בסיס', view: viewRefresh},
             {id: 'resetCount', label: 'אתחול הספירה היומית', view: viewResetCounting},
             {id: 'resetDrivers', label: 'איפוס כמויות נהגים והפיכתם לזמינים', view: viewResetDrivers},
@@ -106,10 +107,10 @@ const MENU = [
             {id: 'updateCount', label: 'עדכון כמות חנות', view: viewUpdateCount},
             {id: 'realloc', label: 'חלוקה סחורה לנהגים מחדש', view: viewRealloc},
             {id: 'saveStorage', label: 'שמור ספירה יומית לאחסון', view: viewSaveStorage},
+            {id: 'change', label: 'שנה נהג\\הערה', view: viewChange},
             {id: 'refreshMerged', label: 'רענון טבלה חלוקה', view: viewRefreshMerged},
         ],
     },
-    {id: 'change', label: 'שנה נהג\\הערה', view: viewChange},
     {
         id: 'db', label: 'פעולות בבסיס הנתונים',
         intro: 'בחר פעולה. בכל תהליך של כמה צעדים אפשר לחזור אחורה, והשינויים שבוצעו יבוטלו.',
@@ -241,15 +242,71 @@ function goDbHome(result) {
 }
 
 /* ===================================================================== "קדם תהליך ספירה" */
-function simpleActionView(host, {title, hint, button, confirmText, url, danger = false, after = null}) {
-    host.innerHTML = panel(`<h3>${title}</h3>${hintBox(hint)}${msgBox()}
-        <div class="row-buttons"><button id="actBtn" class="${danger ? 'danger' : ''}">${button}</button></div>`);
-    $('actBtn').onclick = async () => {
-        if (confirmText && !confirm(confirmText)) return;
-        const r = await withBusy($('actBtn'), () => api(url, 'POST', {}));
-        showResult('msg', r);
+/* a floating message (success / failure) that disappears by itself */
+function showToast(result) {
+    const el = document.createElement('div');
+    el.className = 'toast ' + (result.ok ? 'ok' : (result.info ? 'info' : 'error'));
+    el.textContent = result.message;
+    el.onclick = () => el.remove();
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 7000);
+}
+
+/* a bookmark with a single action and no input: the click runs the action by itself and reports the result.
+   confirmText (destructive actions only) is asked once before the action starts */
+async function runAutoAction(host, {title, hint, confirmText, run}) {
+    host.innerHTML = panel(`<h3>${title}</h3>${hint ? hintBox(hint) : ''}${msgBox()}
+        <div class="auto-status"><span class="spinner"></span> מבצע את הפעולה...</div>`);
+    const msg = host.querySelector('.message'), status = host.querySelector('.auto-status');
+    if (confirmText && !confirm(confirmText)) {
+        status.remove();
+        showMessage(msg, 'info', 'הפעולה בוטלה ולא בוצעו שינויים.');
+        return null;
+    }
+    let r;
+    try {
+        r = await run();
+    } catch (e) {
+        r = {ok: false, message: 'אירעה שגיאה בלתי צפויה בביצוע הפעולה.'};
+    }
+    status.remove();
+    showMessage(msg, r.ok ? 'ok' : 'error', r.message);
+    showToast(r);
+    return r;
+}
+
+function simpleActionView(host, {title, hint, confirmText, url, after = null}) {
+    return runAutoAction(host, {title, hint, confirmText, run: async () => {
+        const r = await api(url, 'POST', {});
         if (r.ok && after) after(r);
-    };
+        return r;
+    }});
+}
+
+/* the first three actions of this bookmark bar in one click */
+function viewPrepAll(host) {
+    const steps = [
+        ['רענון טבלאות בסיס', '/api/admin/refresh-base'],
+        ['אתחול הספירה היומית', '/api/admin/reset-counting'],
+        ['איפוס כמויות נהגים והפיכתם לזמינים', '/api/admin/reset-drivers'],
+    ];
+    return runAutoAction(host, {
+        title: 'הכנה מלאה לפני ספירה',
+        hint: 'הסימנייה מריצה ברצף: רענון טבלאות בסיס, אתחול הספירה היומית ואיפוס כמויות נהגים והפיכתם לזמינים. אם צעד נכשל, התהליך נעצר ומוצגת הודעה.',
+        confirmText: 'הטבלה הראשית וטבלת החנויות ללא נהג יבנו מחדש, נתוני הספירה של היום יימחקו וכמויות הנהגים יתאפסו. להמשיך?',
+        run: async () => {
+            const done = [];
+            for (const [name, url] of steps) {
+                const r = await api(url, 'POST', {});
+                if (!r.ok) {
+                    return {ok: false, message: `הצעד '${name}' נכשל: ${r.message} ` +
+                        (done.length ? `(הצעדים שהושלמו לפני כן: ${done.join(', ')}).` : '(אף צעד לא הושלם).')};
+                }
+                done.push(name);
+            }
+            return {ok: true, message: 'שלושת הצעדים בוצעו בהצלחה: ' + done.join(', ') + '.'};
+        },
+    });
 }
 
 function viewRefresh(host) {
@@ -382,21 +439,22 @@ async function refreshMerged(showMsg) {
 }
 
 function viewExcel(host) {
-    host.innerHTML = panel(`<h3>הורדה כאקסל</h3>
-        ${hintBox('יוצר קובץ אקסל מטבלת החלוקה של היום (מקובץ לפי נהגים, עם סיכומים) ומוריד אותו למחשב.')}
-        ${msgBox()}<div class="row-buttons"><button id="xBtn">הורד כאקסל</button></div>`);
-    $('xBtn').onclick = async () => {
-        const r = await withBusy($('xBtn'), () => api('/api/admin/export-excel', 'POST', {}));
-        showResult('msg', r);
-        if (r.ok) {
-            const a = document.createElement('a');
-            a.href = '/api/admin/download/' + encodeURIComponent(r.file);
-            a.download = r.file;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-        }
-    };
+    return runAutoAction(host, {
+        title: 'הורדה כאקסל',
+        hint: 'יוצר קובץ אקסל מטבלת החלוקה של היום (מקובץ לפי נהגים, עם סיכומים) ומוריד אותו למחשב.',
+        run: async () => {
+            const r = await api('/api/admin/export-excel', 'POST', {});
+            if (r.ok) {
+                const a = document.createElement('a');
+                a.href = '/api/admin/download/' + encodeURIComponent(r.file);
+                a.download = r.file;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+            }
+            return r;
+        },
+    });
 }
 
 async function viewUpdateCount(host) {
@@ -434,28 +492,34 @@ async function viewUpdateCount(host) {
 
 async function viewRealloc(host) {
     await loadState();
-    const enabled = appState.reallocation_enabled;
-    host.innerHTML = panel(`<h3>חלוקה סחורה לנהגים מחדש</h3>
-        ${hintBox('מבצע שוב את חלוקת הסחורה לנהגים לפי טבלת הספירה העדכנית (אותה פעולה כמו Confirm And Continue במסך המובייל). הכפתור נפתח רק אחרי שעודכנה כמות של חנות בכפתור "עדכון כמות חנות".')}
-        ${enabled ? '' : '<p class="lock-note">הכפתור נעול: עדיין לא עודכנה כמות של חנות.</p>'}
-        ${msgBox()}<div class="row-buttons"><button id="raBtn" ${enabled ? '' : 'disabled'}>חלק סחורה לנהגים מחדש</button></div>`);
-    $('raBtn').onclick = async () => {
-        if (!confirm('הסחורה תחולק לנהגים מחדש לפי הספירה הנוכחית. להמשיך?')) return;
-        const r = await withBusy($('raBtn'), () => api('/api/admin/reallocate', 'POST', {}));
-        if (r.ok) {
-            appState.reallocation_enabled = false;
-            renderMerged(r.rows || []);
-        }
-        showResult('msg', r);
-        if (r.ok) $('raBtn').disabled = true;
-    };
+    const title = 'חלוקה סחורה לנהגים מחדש';
+    const hint = 'מבצע שוב את חלוקת הסחורה לנהגים לפי טבלת הספירה העדכנית (אותה פעולה כמו Confirm And Continue במסך המובייל). הפעולה מתבצעת רק אחרי שעודכנה כמות של חנות בסימנייה "עדכון כמות חנות".';
+    if (!appState.reallocation_enabled) {
+        host.innerHTML = panel(`<h3>${title}</h3>${hintBox(hint)}${msgBox()}`);
+        const locked = {ok: false, info: true, message: 'לא ניתן לחלק מחדש: עדיין לא עודכנה כמות של חנות. עדכן קודם כמות בסימנייה "עדכון כמות חנות".'};
+        showMessage(host.querySelector('.message'), 'info', locked.message);
+        showToast(locked);
+        return;
+    }
+    return runAutoAction(host, {
+        title, hint,
+        confirmText: 'הסחורה תחולק לנהגים מחדש לפי הספירה הנוכחית. להמשיך?',
+        run: async () => {
+            const r = await api('/api/admin/reallocate', 'POST', {});
+            if (r.ok) {
+                appState.reallocation_enabled = false;
+                renderMerged(r.rows || []);
+            }
+            return r;
+        },
+    });
 }
 
 async function viewSaveStorage(host) {
     const today = new Date();
     const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
     host.innerHTML = panel(`<h3>שמור ספירה יומית לאחסון</h3>
-        ${hintBox('קודם נמחקת הספירה השמורה בתאריך שבשדה (ברירת המחדל היא היום, גם אם לא הייתה כזו), ואז הספירה היומית הנוכחית נשמרת באחסון. הכפתור פעיל רק כשסך הקרטונים והשקים בספירה היומית קטן מ-2.')}
+        ${hintBox('קודם נמחקת הספירה השמורה בתאריך שבשדה (ברירת המחדל היא היום, גם אם לא הייתה כזו), ואז הספירה היומית הנוכחית נשמרת באחסון. הכפתור פעיל רק כשסך הקרטונים והשקים בספירה היומית גדול מ-2.')}
         ${msgBox()}<div id="ssState" class="message"></div>
         <div class="field" style="max-width:280px"><label>תאריך למחיקה לפני השמירה</label><input type="date" id="ssDate" value="${iso}"></div>
         <div class="row-buttons"><button id="ssBtn" disabled>שמור לאחסון</button>
@@ -467,7 +531,7 @@ async function viewSaveStorage(host) {
         canSave = !!(s.ok && s.can_save);
         if (!s.ok) showMessage('ssState', 'error', s.message);
         else if (canSave) showMessage('ssState', 'ok', `סך הקרטונים והשקים בספירה היומית: ${s.total}. אפשר לשמור לאחסון.`);
-        else showMessage('ssState', 'info', `סך הקרטונים והשקים בספירה היומית: ${s.total}. הכפתור נעול עד שהסך יהיה קטן מ-2.`);
+        else showMessage('ssState', 'info', `סך הקרטונים והשקים בספירה היומית: ${s.total}. הכפתור נעול עד שהסך יהיה גדול מ-2.`);
         update();
     };
     $('ssDate').addEventListener('input', update);
@@ -482,12 +546,14 @@ async function viewSaveStorage(host) {
 }
 
 function viewRefreshMerged(host) {
-    host.innerHTML = panel(`<h3>רענון טבלה חלוקה</h3>${hintBox('טוען מחדש את טבלת החלוקה שלמעלה מהנתונים העדכניים.')}${msgBox()}
-        <div class="row-buttons"><button id="rmBtn">רענן את טבלת החלוקה</button></div>`);
-    $('rmBtn').onclick = async () => {
-        const r = await withBusy($('rmBtn'), () => refreshMerged(false));
-        showResult('msg', r.ok ? {ok: true, message: 'טבלת החלוקה רועננה בהצלחה.'} : r);
-    };
+    return runAutoAction(host, {
+        title: 'רענון טבלה חלוקה',
+        hint: 'טוען מחדש את טבלת החלוקה שלמעלה מהנתונים העדכניים.',
+        run: async () => {
+            const r = await refreshMerged(false);
+            return r.ok ? {ok: true, message: 'טבלת החלוקה רועננה בהצלחה.'} : r;
+        },
+    });
 }
 
 /* ===================================================================== "שנה נהג\הערה" */
@@ -501,17 +567,22 @@ async function viewChange(host) {
             <div class="field"><label>נהג חדש (לא חובה)</label><select id="cDriver">${driverOptions(drivers, {empty: 'ללא שינוי נהג'})}</select></div>
             <div class="field"><label>הערה (לא חובה)</label><input id="cNote" placeholder="הערה חדשה"></div>
         </div>
-        <div class="row-buttons"><button id="cBtn">אשר שינוי</button></div>`)
-        + panel(`<h3>נהגים</h3><div id="cDrivers"></div>`)
-        + panel(`<h3>חנויות שלא שייכות לנהג</h3><div id="cTwo"></div>`);
+        <div class="row-buttons"><button id="cBtn">אשר שינוי</button></div>
+        <h3 style="margin-top:18px">חנויות שלא שויכו לנהג בחלוקה (טבלת החנויות ללא נהג)</h3>
+        <div id="cTwo"></div>`)
+        + panel(`<h3>נהגים</h3><div id="cDrivers"></div>`);
     renderTable('cDrivers', drivers, {columns: ['driver_id', 'driver_name']});
-    /* only the stores that do not belong to any driver; reloaded after every activation of the button */
+    /* the data of get_output_data_two(), right under the confirm button; reloaded after every activation of the button */
     const loadTwo = async () => {
         const r = await api('/api/admin/output-two');
         if (!$('cTwo')) return;
+        if (!r.ok) {
+            $('cTwo').innerHTML = '<div class="message error">' + escapeHtml(r.message) + '</div>';
+            return;
+        }
         renderTable('cTwo', r.rows || [], {
-            columns: ['store_number', 'store_name', 'cartoons_count', 'bags_count', 'store_count', 'note'],
-            empty: 'אין חנויות שלא שייכות לנהג.'});
+            columns: ['store_number', 'store_name', 'cartoons_count', 'bags_count', 'store_count', 'driver_id', 'driver_name', 'note'],
+            empty: 'אין חנויות בטבלת החנויות ללא נהג.'});
     };
     loadTwo();
     bindValidation(host, $('cBtn'), () => isInt(val('cStore')) && (val('cDriver') !== '' || val('cNote') !== ''));
@@ -520,6 +591,7 @@ async function viewChange(host) {
             {store_number: val('cStore'), driver_id: val('cDriver'), note: val('cNote')}));
         showResult('msg', r);
         await loadTwo();
+        if (r.ok && $('mergedTable')) refreshMerged(false);
     };
 }
 

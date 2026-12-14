@@ -101,6 +101,26 @@ label { display: block; font-weight: 600; color: var(--navy); margin-bottom: 4px
 .message.info { background: var(--info-bg); color: var(--navy); border-color: var(--navy-3); }
 .message:empty { display: none; }
 
+/* floating message shown after a one-click bookmark action */
+.toast {
+    position: fixed;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1000;
+    max-width: min(640px, 92vw);
+    padding: 14px 20px;
+    border-radius: 10px;
+    border-right: 6px solid;
+    box-shadow: 0 6px 24px rgba(11, 37, 69, .35);
+    font-weight: 600;
+    line-height: 1.5;
+    cursor: pointer;
+}
+.toast.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+.toast.error { background: var(--err-bg); color: var(--err); border-color: var(--err); }
+.toast.info { background: var(--info-bg); color: var(--navy); border-color: var(--navy-3); }
+
 /* ------------------------------------------------------------ tables */
 .table-wrap { overflow: auto; max-height: 60vh; border-radius: var(--radius); box-shadow: var(--shadow); background: var(--white); }
 table.data { border-collapse: collapse; width: 100%; background: var(--white); }

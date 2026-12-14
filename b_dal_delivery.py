@@ -34,30 +34,39 @@ def create_distribution_lines() -> None :
         id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
         day TEXT NOT NULL UNIQUE,
         stores_numbers TEXT NOT NULL DEFAULT '[]',
+        priorities_numbers TEXT NOT NULL DEFAULT '[]',
         distribution_areas TEXT NOT NULL DEFAULT '[]'
     );
     '''
     with get_connection() as conn:
         conn.execute(query)
 def insert_existing_distribution_lines() -> int :
-    query = '''INSERT INTO distribution_lines(day,stores_numbers,distribution_areas) VALUES (?,?,?)
+    query = '''INSERT INTO distribution_lines(day,stores_numbers,priorities_numbers,distribution_areas) VALUES (?,?,?,?)
     ON CONFLICT(day) DO NOTHING;'''
     distribution_lines_dict = {
-        'day':['sunday', 'monday', 'tuesday','wednesday', 'thursday', 'friday', 'saturday'],
-        'stores_numbers':[
-            [3,13,23,30,31,36,701,703,706,5,27,20,709,10,18,32,33,37,44,707],
-            [17,21,24,25,34,39,22,26,1,710],
-            [1,6,9,12,16,43,704,705,11,14,19,29,35,708],
-            [3,13,23,30,31,36,701,703,706,5,27,20,709,10,18,32,33,37,44,707,22,26,710],
-            [1,6,9,12,16,43,704,705,11,14,19,29,35,708,17,21,24,25,34,39],
+        'day': ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'],
+        'stores_numbers': [
+            [3, 13, 23, 30, 31, 36, 701, 703, 706, 5, 27, 20, 709, 10, 18, 32, 33, 37, 44, 707],
+            [17, 21, 24, 25, 34, 39, 22, 26, 1, 710],
+            [1, 6, 9, 12, 16, 43, 704, 705, 11, 14, 19, 29, 35, 708],
+            [3, 13, 23, 30, 31, 36, 701, 703, 706, 5, 27, 20, 709, 10, 18, 32, 33, 37, 44, 707, 22, 26, 710],
+            [1, 6, 9, 12, 16, 43, 704, 705, 11, 14, 19, 29, 35, 708, 17, 21, 24, 25, 34, 39],
             [],
             []],
-        'distribution_areas':[
-            ['ירושלים','בית_שמש','ביתר'],
-            ['צפון','מודיעין'],
-            ['בני_ברק','דרום'],
-            ['ירושלים','בית_שמש','ביתר','מודיעין'],
-            ['בני_ברק','דרום','צפון'],
+        'priorities_numbers': [
+            [1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1],
+            [1, 1, 1, 2, 2, 1, 1, 1, 2, 1],
+            [1, 1, 2, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1],
+            [1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1],
+            [1, 1, 2, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 1],
+            [],
+            []],
+        'distribution_areas': [
+            ['ירושלים', 'בית_שמש', 'ביתר'],
+            ['צפון', 'מודיעין'],
+            ['בני_ברק', 'דרום'],
+            ['ירושלים', 'בית_שמש', 'ביתר', 'מודיעין'],
+            ['בני_ברק', 'דרום', 'צפון'],
             [],
             []]
 
@@ -68,6 +77,10 @@ def insert_existing_distribution_lines() -> int :
         [
             json.dumps(lines, ensure_ascii=False)
             for lines in distribution_lines_dict['stores_numbers']
+        ],
+        [
+            json.dumps(lines, ensure_ascii=False)
+            for lines in distribution_lines_dict['priorities_numbers']
         ],
         [
             json.dumps(lines, ensure_ascii=False)
@@ -102,6 +115,7 @@ def get_distribution_line(day: str) -> None | Dict[ str, List[str] | List[int] ]
         result = dict(row)
         result['stores_numbers'] = json.loads(result['stores_numbers'])
         result['distribution_areas'] = json.loads(result['distribution_areas'])
+        result['priorities_numbers'] = json.loads(result['priorities_numbers'])
 
         return result
 def get_distribution_lines_table() -> List[Dict[str, List[int] | List[str]]] | None :
@@ -121,6 +135,8 @@ def get_distribution_lines_table() -> List[Dict[str, List[int] | List[str]]] | N
                 result['distribution_areas'] = json.loads( # represent str array
                     result['distribution_areas'])
                 # print(type(result['distribution_line'])) = list
+                result['priorities_numbers'] = json.loads(  # represent str array
+                    result['priorities_numbers'])
                 results.append(result)
 
             return results
@@ -143,9 +159,10 @@ def get_today_store_numbers(day:str) -> List[Any] | None :
         return today_numbers
 
 def patch_distribution_line(day:str, stores_numbers_l,
-            distribution_area_l) -> Dict[str, List[str] | List[int]] | int | None :
+            distribution_area_l,pri_list) -> Dict[str, List[str] | List[int]] | int | None :
 
-    if stores_numbers_l is None and distribution_area_l is None:
+
+    if stores_numbers_l is None and distribution_area_l is None and pri_list is None:
         return 0
 
     query = '''
@@ -160,6 +177,10 @@ def patch_distribution_line(day:str, stores_numbers_l,
         query = query + f' distribution_areas = ?,'
         parameters.append(json.dumps(distribution_area_l, ensure_ascii=False))
 
+    if pri_list is not None:
+        query = query + f' priorities_numbers = ?,'
+        parameters.append(json.dumps(pri_list, ensure_ascii=False))
+
     query = query.rstrip(", ") + f' WHERE day = ?;'
     parameters.append(day)
 
@@ -173,7 +194,7 @@ def patch_distribution_line(day:str, stores_numbers_l,
         print(str(e))
         return 2
 
-    return get_distribution_line(day)
+    return 3
 
 def update_delivery_day(day: str, store_number: int) -> bool | None:
     existing_distribution_lines = get_distribution_line(day)
@@ -207,25 +228,28 @@ def remove_number_from_delivery_day(day: str, store_number: int) -> bool:
         return False
 
     numbers = existing_distribution_lines['stores_numbers'].copy()
+    pris = existing_distribution_lines['priorities_numbers'].copy()
 
     if store_number not in numbers:
         print('store number not in distribution lines')
         return False
 
-    numbers.remove(store_number)
+    i_store_numbers = numbers.index(store_number)
+    numbers.pop(i_store_numbers)
+    pris.pop(i_store_numbers)
 
     query = '''
     UPDATE distribution_lines
-    SET stores_numbers = ?
+    SET stores_numbers = ?, priorities_numbers = ?
     WHERE day = ?;
     '''
 
     with get_connection() as conn:
-        cursor = conn.execute(query, (json.dumps(numbers), day))
+        cursor = conn.execute(query, (json.dumps(numbers),json.dumps(pris), day))
         return cursor.rowcount > 0
 
 def clear_distribution_line(day:str) -> bool :
-    done = patch_distribution_line(day, [],[])
+    done = patch_distribution_line(day, [],[],[])
     if not done:
         return False
     return True
@@ -241,5 +265,4 @@ def delete_distribution_line_table() -> bool :
 
     except sqlite3.OperationalError:
         return False
-
 
